@@ -1,7 +1,5 @@
 package com.echo.dto;
 
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -16,7 +14,7 @@ import java.util.List;
 @AllArgsConstructor
 public class PostCreateRequest {
 
-    @NotBlank(message = "Title is required")
+    /** Optional: "New post" creates an untitled draft and the writer adds the title in the editor. */
     @Size(max = 200, message = "Title must not exceed 200 characters")
     private String title;
 

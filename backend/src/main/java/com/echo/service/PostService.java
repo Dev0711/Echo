@@ -94,7 +94,7 @@ public class PostService {
         }
         Post post = Post.builder()
                 .userId(userId)
-                .title(request.getTitle())
+                .title(request.getTitle() != null ? request.getTitle().trim() : "")
                 .bodyMarkdown(request.getBodyMarkdown() != null ? request.getBodyMarkdown() : "")
                 .structuredContent(request.getStructuredContent())
                 .tags(request.getTags() != null ? request.getTags() : List.of())

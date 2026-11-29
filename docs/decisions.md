@@ -249,3 +249,16 @@
 **Why**: The API was public ("for development"), posts had no owner, and anyone could read, publish or burn AI quota. Posts created before this change have no `userId` and are not visible; assign them in MongoDB if you need them (`db.posts.updateMany({userId: {$exists:false}}, {$set:{userId:"<user id>"}})`).
 
 **Date**: 2026-11-21
+
+## 12. Redesign Around Developer Blogging
+
+**Decision**: Focus the app on technical blogging and rebuild the interface around one calm writing screen.
+
+- **Platforms**: Dev.to and Hashnode publish automatically. Medium, HackerNoon and DZone are "publish by hand": Echo copies the post (formatted HTML for Medium, Markdown for the others) and opens the right page. GitHub-hosted blogs and Qiita are listed as coming soon. X and LinkedIn are no longer shown in the app (their backend code is unchanged).
+- **Why Medium is manual**: Medium archived its publishing API and no longer issues integration tokens, and its "Import a story" tool has no API.
+- **Hashnode**: since 13 May 2026 its GraphQL API needs a Pro plan on the blog. The Connections page says so, and "Test connection" reports it clearly (`POST /api/credentials/{platform}/test`).
+- **Look**: light by default with a dark mode; Instrument Serif for titles, Instrument Sans for the interface, Literata for writing, JetBrains Mono for code. All colours are CSS variables in `frontend/src/app/globals.css`.
+- **AI**: no suggestion panel. AI appears on selected text (Improve, Shorten, Fix grammar, Expand, Tone) as a red/green change the writer accepts or discards, and as optional title, tag, meta description and summary suggestions where those fields are edited.
+- **New post**: no dialog or templates; "New post" (or the N key) opens an empty editor with the cursor in the title. The backend accepts posts without a title for this.
+
+**Date**: 2026-11-29
