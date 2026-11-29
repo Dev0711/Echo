@@ -28,7 +28,7 @@ public class AiService {
     static final Set<String> TONES = Set.of("professional", "casual", "friendly", "confident", "concise");
 
     public enum Action {
-        FIX_GRAMMAR, IMPROVE_INTRO, SUMMARIZE, SUGGEST_TAGS, SUGGEST_TITLES,
+        FIX_GRAMMAR, IMPROVE, IMPROVE_INTRO, SUMMARIZE, SUGGEST_TAGS, SUGGEST_TITLES,
         META_DESCRIPTION, SHORTEN, EXPAND, CHANGE_TONE, SOCIAL_POSTS;
 
         static Action parse(String raw) {
@@ -77,6 +77,9 @@ public class AiService {
         return switch (action) {
             case FIX_GRAMMAR -> text(call("Fix spelling, grammar and punctuation in the document. Change nothing else — "
                     + "same wording, tone and structure.\n" + doc, 0.1, 8192, null), content);
+            case IMPROVE -> text(call("Improve the writing of the document: make it clearer, tighter and easier to read. "
+                    + "Keep the meaning, facts, voice and roughly the same length. Return only the rewritten text.\n" + doc + ctx,
+                    0.5, 8192, null), content);
             case IMPROVE_INTRO -> text(call("Rewrite the document (the introduction of a blog post) so it hooks the reader "
                     + "in the first sentence and is clear and concise. Keep it about the same length, one paragraph. "
                     + "Return only the rewritten introduction.\n" + doc + ctx, 0.6, 2048, null), content);

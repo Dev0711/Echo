@@ -1,0 +1,22 @@
+/* BlockNote in Echo's reading typography. Colours come from the theme object (CSS variables). */
+.bn-echo .bn-container, .bn-echo .bn-editor { background: transparent; }
+.bn-echo .bn-editor { padding-inline: 0; font: 400 18px/1.75 var(--read); color: var(--fg); }
+.bn-echo .bn-block-content { padding-block: 3px; }
+.bn-echo [data-content-type="paragraph"] .bn-inline-content { font-size: 18px; line-height: 1.75; }
+.bn-echo [data-content-type="heading"] .bn-inline-content { font-family: var(--display); font-weight: 400; letter-spacing: -.01em; line-height: 1.2; }
+.bn-echo [data-content-type="heading"][data-level="1"] .bn-inline-content { font-size: 36px; }
+.bn-echo [data-content-type="heading"][data-level="2"] .bn-inline-content { font-size: 31px; }
+.bn-echo [data-content-type="heading"][data-level="3"] .bn-inline-content { font-size: 25px; }
+.bn-echo [data-content-type="heading"] { margin-top: .9em; }
+.bn-echo .bn-inline-content code { font: 500 .82em var(--mono); background: var(--sunken); padding: .15em .4em; border-radius: 5px; }
+.bn-echo [data-content-type="codeBlock"] { background: var(--code-bg); color: var(--code-fg); border-radius: 10px; font: 400 13.5px/1.65 var(--mono); }
+.bn-echo [data-content-type="codeBlock"] code { font-family: var(--mono); }
+.bn-echo [data-content-type="quote"] blockquote, .bn-echo blockquote { border-left: 3px solid var(--line-strong); color: var(--fg-2); }
+.bn-echo .bn-inline-content a { color: var(--accent); }
+.bn-echo .bn-inline-content:has(> .ProseMirror-trailingBreak:only-child)::before { color: var(--fg-3); font-style: normal; }
+.bn-echo .ProseMirror-selectednode, .bn-echo ::selection { background: var(--select); }
+/* Toolbar: AI buttons first, as text, then the usual formatting buttons. */
+.bn-toolbar { font-family: var(--ui); }
+.bn-toolbar .bn-ai-label { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font: 600 13px var(--ui); padding: 0 6px 0 4px; }
+.bn-toolbar .bn-ai-btn { width: auto !important; min-width: 0 !important; padding: 0 8px !important; font: 500 13px var(--ui) !important; color: var(--fg) !important; }
+.bn-toolbar .bn-ai-sep { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--line); }

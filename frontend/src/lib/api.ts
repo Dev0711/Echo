@@ -51,7 +51,7 @@ api.interceptors.response.use(
 export const postsApi = {
   getAll: () => api.get<Post[]>('/posts'),
   getById: (id: string) => api.get<Post>(`/posts/${id}`),
-  create: (data: PostCreateRequest) => api.post<Post>('/posts', data),
+  create: (data: Partial<PostCreateRequest>) => api.post<Post>('/posts', data),
   autosave: (id: string, data: PostAutosaveRequest) => api.patch<Post>(`/posts/${id}/autosave`, data),
   preview: (id: string) => api.get<PreviewResponse>(`/posts/${id}/preview`),
   publish: (id: string, data: PublishRequest) => api.post(`/posts/${id}/publish`, data),
@@ -85,6 +85,9 @@ export const credentialsApi = {
   save: (platform: string, data: SaveCredentialRequest) =>
     api.post<CredentialStatusResponse>(`/credentials/${platform}`, data),
   delete: (platform: string) => api.delete(`/credentials/${platform}`),
+  /** Checks a key with the platform. Without a body the saved key is tested. */
+  test: (platform: string, data?: SaveCredentialRequest) =>
+    api.post<{ ok: boolean; account?: string | null; message?: string | null }>(`/credentials/${platform}/test`, data ?? {}),
 };
 
 export default api;

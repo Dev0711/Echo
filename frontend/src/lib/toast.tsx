@@ -1,13 +1,14 @@
 'use client';
 import { create } from 'zustand';
-import { CheckCircle, AlertCircle, Info, X } from 'lucide-react';
+import { X } from 'lucide-react';
 
 type ToastKind = 'success' | 'error' | 'info';
-interface ToastItem { id: number; kind: ToastKind; message: string; action?: { label: string; onClick: () => void } }
+interface ToastAction { label: string; onClick: () => void }
+interface ToastItem { id: number; kind: ToastKind; message: string; action?: ToastAction }
 
 interface ToastState {
   toasts: ToastItem[];
-  push: (kind: ToastKind, message: string, action?: ToastItem['action']) => void;
+  push: (kind: ToastKind, message: string, action?: ToastAction) => number;
   dismiss: (id: number) => void;
 }
 
@@ -16,39 +17,32 @@ export const useToastStore = create<ToastState>((set, get) => ({
   toasts: [],
   push: (kind, message, action) => {
     const id = nextId++;
-    set(s => ({ toasts: [...s.toasts.slice(-3), { id, kind, message, action }] }));
-    setTimeout(() => get().dismiss(id), kind === 'error' ? 7000 : 4000);
+    set(s => ({ toasts: [...s.toasts.slice(-2), { id, kind, message, action }] }));
+    // Toasts with an action (Undo) stay a little longer so there is time to use it.
+    setTimeout(() => get().dismiss(id), kind === 'error' ? 7000 : action ? 6000 : 3500);
+    return id;
   },
   dismiss: id => set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })),
 }));
 
-/** Fire-and-forget toasts from anywhere: toast.success('Saved'). */
+/** Fire-and-forget toasts from anywhere: toast.success('Saved', { label: 'Undo', onClick }). */
 export const toast = {
-  success: (m: string, action?: ToastItem['action']) => useToastStore.getState().push('success', m, action),
+  success: (m: string, action?: ToastAction) => useToastStore.getState().push('success', m, action),
   error: (m: string) => useToastStore.getState().push('error', m),
-  info: (m: string) => useToastStore.getState().push('info', m),
+  info: (m: string, action?: ToastAction) => useToastStore.getState().push('info', m, action),
 };
 
 export function Toaster() {
   const { toasts, dismiss } = useToastStore();
   return (
-    <div className="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 w-[340px] max-w-[calc(100vw-2rem)]" aria-live="polite">
-      {toasts.map(t => {
-        const Icon = t.kind === 'success' ? CheckCircle : t.kind === 'error' ? AlertCircle : Info;
-        const tone = t.kind === 'success' ? 'text-emerald-400' : t.kind === 'error' ? 'text-red-400' : 'text-indigo-400';
-        return (
-          <div key={t.id} role="status" className="flex items-start gap-2.5 bg-[#1a1a1a] border border-[#2e2e2e] rounded-lg px-3.5 py-3 shadow-2xl">
-            <Icon size={15} className={`${tone} mt-0.5 shrink-0`} />
-            <p className="text-[13px] text-[#e4e4e7] flex-1 leading-snug">{t.message}</p>
-            {t.action && (
-              <button onClick={() => { t.action!.onClick(); dismiss(t.id); }} className="text-[12px] font-medium text-indigo-400 hover:text-indigo-300 shrink-0">
-                {t.action.label}
-              </button>
-            )}
-            <button onClick={() => dismiss(t.id)} aria-label="Dismiss" className="text-zinc-600 hover:text-zinc-300 shrink-0"><X size={13} /></button>
-          </div>
-        );
-      })}
+    <div className="toasts" aria-live="polite">
+      {toasts.map(t => (
+        <div key={t.id} role={t.kind === 'error' ? 'alert' : 'status'} className={`toast${t.kind === 'error' ? ' error' : ''}`}>
+          <span>{t.message}</span>
+          {t.action && <button className="act" onClick={() => { t.action!.onClick(); dismiss(t.id); }}>{t.action.label}</button>}
+          <button className="x" onClick={() => dismiss(t.id)} aria-label="Dismiss"><X size={14} /></button>
+        </div>
+      ))}
     </div>
   );
 }
