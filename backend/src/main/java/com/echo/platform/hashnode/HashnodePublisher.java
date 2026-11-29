@@ -1,82 +1,83 @@
 package com.echo.platform.hashnode;
 
+import com.echo.platform.common.FormattedContent;
 import com.echo.platform.common.PlatformCredentials;
 import com.echo.platform.common.PlatformPublisher;
 import com.echo.platform.common.PublishResult;
+import com.echo.platform.common.SingleBodyContent;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
-import reactor.core.publisher.Mono;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 @Component
 public class HashnodePublisher implements PlatformPublisher {
 
+    static final String DEFAULT_BASE_URL = "https://gql.hashnode.com";
+
+    static final String PRO_REQUIRED_MESSAGE =
+        "Hashnode API access requires Hashnode Pro for this blog (required since 13 May 2026). "
+            + "Upgrade the publication to Pro to publish from Echo.";
+
+    static final String PUBLICATION_QUERY =
+        "query { me { publications(first: 1) { edges { node { id } } } } }";
+
+    static final String PUBLISH_MUTATION = """
+        mutation PublishPost($input: PublishPostInput!) {
+          publishPost(input: $input) {
+            post { id url }
+          }
+        }
+        """;
+
     private final WebClient webClient;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     public HashnodePublisher() {
+        this(DEFAULT_BASE_URL);
+    }
+
+    HashnodePublisher(String baseUrl) {
         this.webClient = WebClient.builder()
-            .baseUrl("https://gql.hashnode.com")
+            .baseUrl(baseUrl)
             .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
             .build();
     }
 
     @Override
-    public PublishResult publish(com.echo.platform.common.FormattedContent content, PlatformCredentials creds) {
-        if (!(content instanceof com.echo.platform.common.SingleBodyContent single)) {
-            return new PublishResult(false, null, null, null, "Invalid content type for Hashnode", 0);
+    public PublishResult publish(FormattedContent content, PlatformCredentials creds) {
+        if (!(content instanceof SingleBodyContent single)) {
+            return failure("Invalid content type for Hashnode");
         }
 
         try {
-            String mutation = """
-                mutation PublishPost($input: PublishPostInput!) {
-                    publishPost(input: $input) {
-                        post {
-                            _id
-                            url
-                        }
-                    }
-                }
-                """;
+            String token = creds.accessToken();
+            String publicationId = fetchPublicationId(token);
 
-            String variables = """
-                {
-                    "input": {
-                        "title": "%s",
-                        "contentMarkdown": "%s",
-                        "tags": %s,
-                        "isRepublished": false
-                    }
-                }
-                """.formatted(
-                escapeJson(single.title()),
-                escapeJson(single.body()),
-                single.tags().toString().replace(" ", "")
-            );
+            ObjectNode variables = objectMapper.createObjectNode();
+            variables.set("input", buildPublishInput(single, publicationId));
 
-            String requestBody = """
-                {
-                    "query": "%s",
-                    "variables": %s
-                }
-                """.formatted(escapeJson(mutation), variables);
-
-            String response = webClient.post()
-                .header("Authorization", creds.accessToken())
-                .bodyValue(requestBody)
-                .retrieve()
-                .bodyToMono(String.class)
-                .block(Duration.ofSeconds(30));
-
-            String platformId = extractJsonField(response, "_id");
-            String url = extractJsonField(response, "url");
-
-            return new PublishResult(true, platformId, url, null, null, 0);
+            JsonNode post = graphql(PUBLISH_MUTATION, variables, token)
+                .path("data").path("publishPost").path("post");
+            if (post.isMissingNode() || post.isNull()) {
+                return failure("Hashnode API returned no post");
+            }
+            return new PublishResult(true, textOrNull(post.get("id")), textOrNull(post.get("url")), null, null, 0);
+        } catch (HashnodeApiException e) {
+            return failure(e.getMessage());
         } catch (Exception e) {
-            return new PublishResult(false, null, null, null, e.getMessage(), 0);
+            return failure("Hashnode publish failed: " + e.getMessage());
         }
     }
 
@@ -85,19 +86,113 @@ public class HashnodePublisher implements PlatformPublisher {
         return "hashnode";
     }
 
-    private String escapeJson(String input) {
-        if (input == null) return "";
-        return input.replace("\\", "\\\\")
-                   .replace("\"", "\\\"")
-                   .replace("\n", "\\n")
-                   .replace("\r", "\\r")
-                   .replace("\t", "\\t");
+    ObjectNode buildPublishInput(SingleBodyContent single, String publicationId) {
+        ObjectNode input = objectMapper.createObjectNode();
+        input.put("title", single.title());
+        input.put("contentMarkdown", single.body());
+        input.put("publicationId", publicationId);
+        ArrayNode tags = input.putArray("tags");
+        for (TagInput tag : toTagInputs(single.tags())) {
+            tags.addObject().put("slug", tag.slug()).put("name", tag.name());
+        }
+        if (single.canonicalUrl() != null && !single.canonicalUrl().isBlank()) {
+            input.put("originalArticleURL", single.canonicalUrl());
+        }
+        return input;
     }
 
-    private String extractJsonField(String json, String field) {
-        String pattern = "\"" + field + "\"\\s*:\\s*\"([^\"]*)\"";
-        var matcher = java.util.regex.Pattern.compile(pattern).matcher(json);
-        if (matcher.find()) return matcher.group(1);
-        return null;
+    static List<TagInput> toTagInputs(List<String> tags) {
+        if (tags == null) return List.of();
+        List<TagInput> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String tag : tags) {
+            if (tag == null || tag.isBlank()) continue;
+            String slug = tag.toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("^-+|-+$", "");
+            if (slug.isEmpty() || !seen.add(slug)) continue;
+            out.add(new TagInput(slug, tag.trim()));
+        }
+        return out;
+    }
+
+    private String fetchPublicationId(String token) {
+        JsonNode edges = graphql(PUBLICATION_QUERY, objectMapper.createObjectNode(), token)
+            .path("data").path("me").path("publications").path("edges");
+        String id = edges.isArray() && !edges.isEmpty()
+            ? textOrNull(edges.get(0).path("node").get("id")) : null;
+        if (id == null || id.isBlank()) {
+            throw new HashnodeApiException("No Hashnode publication found for this account");
+        }
+        return id;
+    }
+
+    /** Sends a GraphQL request. A non-empty {@code errors} array is a failure even when the status is 200. */
+    private JsonNode graphql(String query, ObjectNode variables, String token) {
+        ObjectNode request = objectMapper.createObjectNode();
+        request.put("query", query);
+        request.set("variables", variables);
+
+        HttpResponse response = webClient.post()
+            .header(HttpHeaders.AUTHORIZATION, token)
+            .bodyValue(request.toString())
+            .exchangeToMono(r -> r.bodyToMono(String.class)
+                .defaultIfEmpty("")
+                .map(b -> new HttpResponse(r.statusCode().value(), b)))
+            .block(Duration.ofSeconds(30));
+
+        if (response == null) {
+            throw new HashnodeApiException("Hashnode API returned no response");
+        }
+
+        JsonNode json = null;
+        try {
+            json = objectMapper.readTree(response.body());
+        } catch (Exception ignored) {
+            // not JSON; handled below
+        }
+
+        if (json != null && json.path("errors").isArray() && !json.path("errors").isEmpty()) {
+            throw new HashnodeApiException(describeErrors(json.path("errors")));
+        }
+        if (response.status() < 200 || response.status() >= 300) {
+            String body = response.body() == null || response.body().isBlank() ? "(empty response)" : response.body();
+            throw new HashnodeApiException("Hashnode API error (" + response.status() + "): " + body);
+        }
+        if (json == null || !json.isObject()) {
+            throw new HashnodeApiException("Hashnode API returned an invalid response");
+        }
+        return json;
+    }
+
+    private static String describeErrors(JsonNode errors) {
+        List<String> messages = new ArrayList<>();
+        for (JsonNode error : errors) {
+            String message = error.path("message").asText("");
+            String code = error.path("extensions").path("code").asText("");
+            if ("FORBIDDEN".equals(code) && message.contains("Pro")) {
+                return PRO_REQUIRED_MESSAGE;
+            }
+            messages.add(code.isEmpty() ? message : code + ": " + message);
+        }
+        return "Hashnode API error: " + String.join("; ", messages);
+    }
+
+    private static String textOrNull(JsonNode node) {
+        return node == null || node.isNull() || node.isMissingNode() ? null : node.asText();
+    }
+
+    private static PublishResult failure(String message) {
+        return new PublishResult(false, null, null, null, message, 0);
+    }
+
+    record TagInput(String slug, String name) {}
+
+    private record HttpResponse(int status, String body) {}
+
+    static class HashnodeApiException extends RuntimeException {
+        HashnodeApiException(String message) {
+            super(message);
+        }
     }
 }

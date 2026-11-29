@@ -300,7 +300,7 @@ public class PostService {
 
     private ParsedPost parsed(Post post, String markdown) {
         Node ast = markdownParser.parse(markdown == null ? "" : markdown);
-        return new ParsedPost(post.title(), ast, post.tags(), post.coverImageUrl());
+        return new ParsedPost(post.title(), ast, post.tags(), post.coverImageUrl(), post.canonicalUrl());
     }
 
     private Post owned(String userId, String id) {
