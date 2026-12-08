@@ -58,4 +58,8 @@ echo:
     api-secret: ${CLOUDINARY_API_SECRET:YOUR_API_SECRET_HERE}
   gemini:
     api-key: ${GEMINI_API_KEY:}
-    model: ${GEMINI_MODEL:gemini-3.6-flash}
+    model: ${GEMINI_MODEL:gemini-2.5-flash}
+    # How long to wait for an answer. Models that "think" first can take a while.
+    timeout-seconds: ${GEMINI_TIMEOUT_SECONDS:90}
+    # Optional. 0 turns thinking off on models that allow it, which makes answers much faster.
+    thinking-budget: ${GEMINI_THINKING_BUDGET:}

@@ -33,6 +33,9 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      # Optional: a model your key can use, e.g. gemini-2.5-flash (or a flash-lite model for speed).
+      - key: GEMINI_MODEL
+        sync: false
       - key: CLOUDINARY_CLOUD_NAME
         sync: false
       - key: CLOUDINARY_API_KEY
