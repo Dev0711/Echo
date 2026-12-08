@@ -79,15 +79,50 @@ public class GeminiClient {
             if (e.getStatusCode().value() == 429) {
                 throw new AiException(HttpStatus.TOO_MANY_REQUESTS, "The AI service is busy right now. Try again in a minute.");
             }
-            if (e.getStatusCode().value() == 400 || e.getStatusCode().value() == 403) {
-                throw new AiException(HttpStatus.BAD_GATEWAY, "The AI service rejected the request. Check the API key and model name.");
-            }
-            throw new AiException(HttpStatus.BAD_GATEWAY, "The AI service had a problem. Please try again.");
+            throw new AiException(HttpStatus.BAD_GATEWAY, messageFor(e.getStatusCode().value(), e.getResponseBodyAsString(), model));
         } catch (ResourceAccessException e) {
             log.warn("Gemini unreachable: {}", e.getMessage());
             throw new AiException(HttpStatus.GATEWAY_TIMEOUT, "The AI service didn't respond in time. Please try again.");
         }
         return extractText(response);
+    }
+
+    /**
+     * Turns Google's error answer into a message that says what to fix. Google's own text is
+     * included (shortened) when there is no more specific advice.
+     */
+    static String messageFor(int status, String body, String model) {
+        String message = "";
+        String googleStatus = "";
+        StringBuilder reasons = new StringBuilder();
+        try {
+            JsonNode error = new ObjectMapper().readTree(body == null ? "" : body).path("error");
+            message = error.path("message").asText("");
+            googleStatus = error.path("status").asText("");
+            error.path("details").forEach(d -> reasons.append(d.path("reason").asText("")).append(' '));
+        } catch (Exception ignored) {
+            // Not JSON: fall back to the status code alone.
+        }
+        String lower = message.toLowerCase(java.util.Locale.ROOT);
+        String shortMessage = message.length() > 200 ? message.substring(0, 200) + "…" : message;
+
+        if (lower.contains("location is not supported")) {
+            return "Google's Gemini API isn't available in the region where the server runs. "
+                    + "Host the backend in a supported region (for example a US region).";
+        }
+        if (reasons.toString().contains("API_KEY_INVALID") || lower.contains("api key not valid")) {
+            return "The Gemini API key isn't valid. Create a new key in Google AI Studio and set GEMINI_API_KEY.";
+        }
+        if (status == 404) {
+            return "The AI model '" + model + "' doesn't exist for this key. Set GEMINI_MODEL to a current model name.";
+        }
+        if (status == 403 || "PERMISSION_DENIED".equals(googleStatus)) {
+            return "Google refused the Gemini API key (403)" + (shortMessage.isBlank() ? "." : ": " + shortMessage);
+        }
+        if (status == 400) {
+            return "The AI service rejected the request" + (shortMessage.isBlank() ? "." : ": " + shortMessage);
+        }
+        return "The AI service had a problem. Please try again.";
     }
 
     String extractText(String response) {
