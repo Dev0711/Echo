@@ -1,9 +1,11 @@
 services:
   - type: web
-    name: echo-backend
+    # A new name so this US service can be created while the old Singapore one still exists.
+    name: echo-backend-us
     runtime: docker
     plan: free
-    region: singapore
+    # Google's Gemini API refuses calls from the Singapore region ("User location is not supported").
+    region: oregon
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
     healthCheckPath: /actuator/health
@@ -13,12 +15,14 @@ services:
         value: prod
       - key: MONGODB_URI
         sync: false
+      # Paste the old service's value: a new one signs everyone out.
       - key: JWT_SECRET
-        generateValue: true
+        sync: false
       - key: JWT_EXPIRY_MS
         value: 604800000
+      # Paste the old service's value: a new one makes every saved platform key unreadable.
       - key: ENCRYPTION_KEY
-        generateValue: true
+        sync: false
       - key: FRONTEND_URL
         sync: false
       - key: CORS_ALLOWED_ORIGINS

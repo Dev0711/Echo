@@ -274,3 +274,13 @@
 **Tradeoffs**: the blog's address is built from the writer's pattern, so a wrong pattern gives a wrong link; the site may take a minute to rebuild before the link works.
 
 **Date**: 2026-12-08
+
+## 14. Host the Backend in a Gemini-Supported Region
+
+**Decision**: Run the backend in Render's Oregon region (`render.yaml`), not Singapore.
+
+**Why**: Google decides where a Gemini API call comes from by the calling server's address, and refused calls from the Singapore service with `400 FAILED_PRECONDITION: User location is not supported for the API use`. Echo now shows Google's reason instead of a generic "rejected" message (`GeminiClient.messageFor`).
+
+**Moving**: Render can't change an existing service's region, so the blueprint creates a new service, `echo-backend-us`. `JWT_SECRET` and `ENCRYPTION_KEY` are `sync: false` so the old values are pasted in: a new `ENCRYPTION_KEY` would make saved platform keys unreadable, and a new `JWT_SECRET` signs everyone out. Afterwards, point Vercel's `NEXT_PUBLIC_API_URL` and the Google OAuth redirect URI at the new address.
+
+**Date**: 2026-12-08
