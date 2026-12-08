@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 import java.time.Duration;
 import java.util.List;
@@ -23,21 +24,38 @@ import java.util.Map;
 public class GeminiClient {
 
     private static final Logger log = LoggerFactory.getLogger(GeminiClient.class);
-    private static final String BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
+    static final String DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
 
     private final String apiKey;
     private final String model;
+    private final String base;
+    /** Optional thinking budget; 0 turns "thinking" off on models that allow it (faster answers). */
+    private final Integer thinkingBudget;
     private final RestClient restClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @org.springframework.beans.factory.annotation.Autowired
     public GeminiClient(@Value("${echo.gemini.api-key:}") String apiKey,
-                        @Value("${echo.gemini.model:gemini-2.5-flash}") String model) {
+                        @Value("${echo.gemini.model:gemini-2.5-flash}") String model,
+                        @Value("${echo.gemini.timeout-seconds:90}") int timeoutSeconds,
+                        @Value("${echo.gemini.thinking-budget:}") String thinkingBudget) {
+        this(apiKey, model, DEFAULT_BASE, Duration.ofSeconds(Math.max(5, timeoutSeconds)), parseBudget(thinkingBudget));
+    }
+
+    GeminiClient(String apiKey, String model, String base, Duration readTimeout, Integer thinkingBudget) {
         this.apiKey = apiKey;
-        this.model = model;
+        this.model = model == null || model.isBlank() ? "gemini-2.5-flash" : model.trim();
+        this.base = base;
+        this.thinkingBudget = thinkingBudget;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(Duration.ofSeconds(5));
-        factory.setReadTimeout(Duration.ofSeconds(45));
+        factory.setConnectTimeout(Duration.ofSeconds(10));
+        factory.setReadTimeout(readTimeout);
         this.restClient = RestClient.builder().requestFactory(factory).build();
+    }
+
+    private static Integer parseBudget(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try { return Integer.parseInt(raw.trim()); } catch (NumberFormatException e) { return null; }
     }
 
     public boolean isConfigured() {
@@ -60,15 +78,19 @@ public class GeminiClient {
             generationConfig.put("responseMimeType", "application/json");
             generationConfig.put("responseSchema", responseSchema);
         }
+        if (thinkingBudget != null) {
+            generationConfig.put("thinkingConfig", Map.of("thinkingBudget", thinkingBudget));
+        }
         Map<String, Object> body = Map.of(
                 "systemInstruction", Map.of("parts", List.of(Map.of("text", systemInstruction))),
                 "contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", userText)))),
                 "generationConfig", generationConfig);
 
         String response;
+        long started = System.nanoTime();
         try {
             response = restClient.post()
-                    .uri(BASE + model + ":generateContent")
+                    .uri(base + model + ":generateContent")
                     .header("x-goog-api-key", apiKey)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(body)
@@ -81,10 +103,30 @@ public class GeminiClient {
             }
             throw new AiException(HttpStatus.BAD_GATEWAY, messageFor(e.getStatusCode().value(), e.getResponseBodyAsString(), model));
         } catch (ResourceAccessException e) {
-            log.warn("Gemini unreachable: {}", e.getMessage());
-            throw new AiException(HttpStatus.GATEWAY_TIMEOUT, "The AI service didn't respond in time. Please try again.");
+            log.warn("Gemini unreachable after {} ms: {}", elapsedMs(started), e.getMessage());
+            throw timeoutOr(e, new AiException(HttpStatus.GATEWAY_TIMEOUT, "The AI service didn't respond in time. Please try again."));
+        } catch (RestClientException e) {
+            // A read timeout while reading the answer arrives here rather than as ResourceAccessException.
+            log.warn("Gemini call failed after {} ms: {}", elapsedMs(started), e.getMessage());
+            throw timeoutOr(e, new AiException(HttpStatus.BAD_GATEWAY, "Couldn't read the AI service's answer. Please try again."));
         }
+        log.info("Gemini {} answered in {} ms", model, elapsedMs(started));
         return extractText(response);
+    }
+
+    private static long elapsedMs(long startedNanos) {
+        return (System.nanoTime() - startedNanos) / 1_000_000;
+    }
+
+    /** A timeout anywhere in the cause chain gets a message that says what to do about it. */
+    static AiException timeoutOr(Throwable e, AiException fallback) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof java.net.SocketTimeoutException || t instanceof java.net.http.HttpTimeoutException) {
+                return new AiException(HttpStatus.GATEWAY_TIMEOUT,
+                        "The AI took too long to answer. Try again, or set GEMINI_MODEL to a faster model (a Flash-Lite model is quickest).");
+            }
+        }
+        return fallback;
     }
 
     /**

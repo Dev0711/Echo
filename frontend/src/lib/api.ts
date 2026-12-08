@@ -64,7 +64,8 @@ export const postsApi = {
     api.patch<VersionSummary>(`/posts/${id}/versions/${versionId}`, data),
   restoreVersion: (id: string, versionId: string) => api.post<Post>(`/posts/${id}/versions/${versionId}/restore`),
   aiAssist: (id: string, data: { action: string; content?: string; context?: string; option?: string }) =>
-    api.post<AiAssistResponse>(`/posts/${id}/ai-assist`, data),
+    // AI answers can take a while; wait a little longer than the server does (90 s).
+    api.post<AiAssistResponse>(`/posts/${id}/ai-assist`, data, { timeout: 100_000 }),
   aiCheckpoint: (id: string) => api.post(`/posts/${id}/ai-checkpoint`),
   /** Records that the post was published by hand on Medium, HackerNoon or DZone. */
   markPosted: (id: string, platform: string, url?: string) => api.patch<Post>(`/posts/${id}/platforms/${platform}`, { url: url || null }),
