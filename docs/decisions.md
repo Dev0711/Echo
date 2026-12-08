@@ -262,3 +262,15 @@
 - **New post**: no dialog or templates; "New post" (or the N key) opens an empty editor with the cursor in the title. The backend accepts posts without a title for this.
 
 **Date**: 2026-11-29
+
+## 13. Your Own Blog as the Original, and Guided Manual Posting
+
+**Decision**: Publish to the writer's own blog through GitHub, first, and make it the canonical source; guide the manual sites step by step after publishing.
+
+- **GitHub blog**: Echo commits each post as a Markdown file (`PUT /repos/{repo}/contents/{path}`) with front matter for Hugo, Jekyll, Astro/Next.js or Zenn. The repo, branch, preset, folder and post address pattern are stored as non-secret `settings` next to the encrypted token. A fine-grained token with *Contents: Read and write* on one repository is enough.
+- **Order**: the blog is published synchronously before the other platforms. If it succeeds and the post has no canonical URL, its address is saved as the canonical URL and Dev.to and Hashnode link back to it. If it fails, the others still publish without one.
+- **Manual sites**: Medium, HackerNoon and DZone are ticked in the publish dialog, and their steps appear on the results screen once the post has a live link (Medium "Import" needs one). "Mark as posted" (`PATCH /api/posts/{id}/platforms/{platform}`) records them so they show in Posts.
+
+**Tradeoffs**: the blog's address is built from the writer's pattern, so a wrong pattern gives a wrong link; the site may take a minute to rebuild before the link works.
+
+**Date**: 2026-12-08

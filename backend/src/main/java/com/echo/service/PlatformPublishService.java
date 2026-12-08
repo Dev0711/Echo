@@ -59,6 +59,14 @@ public class PlatformPublishService {
 
     @Async
     public void publish(String postId, String platformKey, ParsedPost parsedPost, PlatformCredentials creds) {
+        publishNow(postId, platformKey, parsedPost, creds);
+    }
+
+    /**
+     * Publishes on the calling thread and returns the live URL, or null when it failed. Used for the
+     * writer's own blog, which goes first so the other platforms can point their canonical link at it.
+     */
+    public String publishNow(String postId, String platformKey, ParsedPost parsedPost, PlatformCredentials creds) {
         PlatformFormatter formatter = formatters.stream()
                 .filter(f -> f.platformKey().equals(platformKey)).findFirst().orElse(null);
         PlatformPublisher publisher = publishers.stream()
@@ -67,7 +75,7 @@ public class PlatformPublishService {
             setStatus(postId, platformKey, PlatformPublishStatus.FAILED, null, null,
                     "Publishing to " + platformKey + " is not supported yet", null, null);
             recomputePostStatus(postId);
-            return;
+            return null;
         }
 
         String lastError = null;
@@ -84,7 +92,7 @@ public class PlatformPublishService {
                             result.error(), null, null);
                 }
                 recomputePostStatus(postId);
-                return;
+                return result.success() ? result.url() : null;
             } catch (Exception e) {
                 lastError = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                 log.warn("Publish to {} failed for post {} (attempt {}/{}): {}",
@@ -101,6 +109,12 @@ public class PlatformPublishService {
         }
         setStatus(postId, platformKey, PlatformPublishStatus.FAILED, null, null, lastError, null, null);
         recomputePostStatus(postId);
+        return null;
+    }
+
+    /** Records that the writer posted to a platform by hand (Medium, HackerNoon, DZone). */
+    public void markPostedByHand(String postId, String platformKey, String url) {
+        setStatus(postId, platformKey, PlatformPublishStatus.PUBLISHED, url, null, null, null, LocalDateTime.now());
     }
 
     private void setStatus(String postId, String platformKey, PlatformPublishStatus status, String url,

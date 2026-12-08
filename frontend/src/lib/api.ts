@@ -66,6 +66,8 @@ export const postsApi = {
   aiAssist: (id: string, data: { action: string; content?: string; context?: string; option?: string }) =>
     api.post<AiAssistResponse>(`/posts/${id}/ai-assist`, data),
   aiCheckpoint: (id: string) => api.post(`/posts/${id}/ai-checkpoint`),
+  /** Records that the post was published by hand on Medium, HackerNoon or DZone. */
+  markPosted: (id: string, platform: string, url?: string) => api.patch<Post>(`/posts/${id}/platforms/${platform}`, { url: url || null }),
 };
 
 /** Pulls a human-readable message out of an axios error (the backend always returns {message}). */

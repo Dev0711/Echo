@@ -48,8 +48,11 @@ export const PLATFORMS: PlatformInfo[] = [
     field: { key: 'accessToken', label: 'Hashnode token', placeholder: 'Paste token' },
   },
   {
-    id: 'github', name: 'GitHub blog', mark: 'GH', color: '#24292f', kind: 'auto', soon: true,
-    description: 'Commit Markdown to your own site (Hugo, Jekyll, Astro, Next.js) or a Zenn repo.',
+    id: 'github', name: 'Your blog (GitHub)', mark: 'GH', color: '#24292f', kind: 'auto',
+    description: 'Saves each post as a Markdown file in your blog’s GitHub repo (Hugo, Jekyll, Astro, Next.js or Zenn). Your site rebuilds and the post goes live on your own domain.',
+    keyUrl: 'https://github.com/settings/personal-access-tokens/new', keyLabel: 'Create a token',
+    steps: ['Create a fine-grained token for your blog’s repository only', 'Under Repository permissions, set Contents to “Read and write”', 'Paste it below and fill in where posts go'],
+    field: { key: 'accessToken', label: 'GitHub token', placeholder: 'github_pat_…' },
   },
   {
     id: 'qiita', name: 'Qiita', mark: 'Q', color: '#55c500', kind: 'auto', soon: true,
@@ -73,7 +76,8 @@ export const PLATFORMS: PlatformInfo[] = [
 ];
 
 /** Platforms Echo can publish to today. */
-export const AUTO_PLATFORMS = PLATFORMS.filter(p => p.kind === 'auto' && !p.soon);
+export const AUTO_PLATFORMS = PLATFORMS.filter(p => p.kind === 'auto' && !p.soon)
+  .sort((a, b) => Number(b.id === 'github') - Number(a.id === 'github')); // your blog first: it becomes the original
 export const MANUAL_PLATFORMS = PLATFORMS.filter(p => p.kind === 'manual');
 
 export const platformMeta = (id: string): PlatformInfo =>
