@@ -87,6 +87,13 @@ public class PostController {
         return postService.unschedule(userId(auth), id);
     }
 
+    @PatchMapping("/{id}/platforms/{platform}")
+    @Operation(summary = "Mark a platform without an API (Medium, HackerNoon, DZone) as posted by hand")
+    public PostResponse markPosted(@PathVariable String id, @PathVariable String platform,
+                                   @RequestBody(required = false) Map<String, String> body, Authentication auth) {
+        return postService.markManualPosted(userId(auth), id, platform, body == null ? null : body.get("url"));
+    }
+
     // ── Version history ──────────────────────────────────────────────────────
 
     @GetMapping("/{id}/versions")

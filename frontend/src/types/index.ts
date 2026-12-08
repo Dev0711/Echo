@@ -103,6 +103,8 @@ export interface CredentialStatusResponse {
   platform: string;
   connected: boolean;
   connectedAt: string;
+  /** Non-secret options, e.g. the GitHub repo and folder. */
+  settings?: Record<string, string> | null;
 }
 
 export interface SaveCredentialRequest {
@@ -111,6 +113,7 @@ export interface SaveCredentialRequest {
   refreshToken?: string;
   clientId?: string;
   clientSecret?: string;
+  settings?: Record<string, string>;
 }
 
 // ─── Version history ─────────────────────────────────────────────────────────

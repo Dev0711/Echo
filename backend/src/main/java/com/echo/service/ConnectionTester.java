@@ -30,16 +30,19 @@ public class ConnectionTester {
     private final ObjectMapper mapper = new ObjectMapper();
     private final String devtoBase;
     private final String hashnodeBase;
+    private final String githubBase;
 
     public ConnectionTester(@Value("${echo.platforms.devto.base-url:https://dev.to}") String devtoBase,
-                            @Value("${echo.platforms.hashnode.base-url:https://gql.hashnode.com}") String hashnodeBase) {
+                            @Value("${echo.platforms.hashnode.base-url:https://gql.hashnode.com}") String hashnodeBase,
+                            @Value("${echo.platforms.github.base-url:https://api.github.com}") String githubBase) {
         this.devtoBase = devtoBase;
         this.hashnodeBase = hashnodeBase;
+        this.githubBase = githubBase.replaceAll("/+$", "");
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
     }
 
     public boolean supports(String platform) {
-        return "devto".equals(platform) || "hashnode".equals(platform);
+        return "devto".equals(platform) || "hashnode".equals(platform) || "github".equals(platform);
     }
 
     public Result test(String platform, PlatformCredentials creds) {
@@ -47,6 +50,7 @@ public class ConnectionTester {
             return switch (platform) {
                 case "devto" -> testDevto(creds);
                 case "hashnode" -> testHashnode(creds);
+                case "github" -> testGithub(creds);
                 default -> Result.fail("Testing isn't available for this platform yet.");
             };
         } catch (java.net.http.HttpTimeoutException e) {
@@ -74,6 +78,40 @@ public class ConnectionTester {
         if (res.statusCode() / 100 != 2) return Result.fail("Dev.to answered with an error (" + res.statusCode() + "). Try again later.");
         String user = mapper.readTree(res.body()).path("username").asText("");
         return Result.ok(user.isBlank() ? null : "@" + user);
+    }
+
+    private Result testGithub(PlatformCredentials creds) throws Exception {
+        String token = creds == null ? null : creds.accessToken();
+        if (token == null || token.isBlank()) return Result.fail("Paste your GitHub token first.");
+        String repo = creds.setting("repo", "");
+        if (!repo.matches("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")) return Result.fail("Enter the repository as owner/name, for example asha/blog.");
+        String branch = creds.setting("branch", "main");
+
+        HttpResponse<String> res = http.send(github("/repos/" + repo, token), HttpResponse.BodyHandlers.ofString());
+        if (res.statusCode() == 401) return Result.fail("GitHub didn't accept this token. Create a new one and paste it again.");
+        if (res.statusCode() == 404 || res.statusCode() == 403) {
+            return Result.fail("GitHub can't find " + repo + " with this token. Check the name, and give the token access to that repository.");
+        }
+        if (res.statusCode() / 100 != 2) return Result.fail("GitHub answered with an error (" + res.statusCode() + "). Try again later.");
+        JsonNode perms = mapper.readTree(res.body()).path("permissions");
+        if (!perms.isMissingNode() && !perms.path("push").asBoolean(false)) {
+            return Result.fail("This token can read " + repo + " but can't write to it. Give it Contents: Read and write.");
+        }
+        HttpResponse<String> br = http.send(github("/repos/" + repo + "/branches/" + java.net.URLEncoder.encode(branch, java.nio.charset.StandardCharsets.UTF_8), token),
+                HttpResponse.BodyHandlers.ofString());
+        if (br.statusCode() == 404) return Result.fail("The branch “" + branch + "” doesn't exist in " + repo + ".");
+        if (br.statusCode() / 100 != 2) return Result.fail("GitHub answered with an error (" + br.statusCode() + ") for the branch.");
+        return Result.ok(repo + " · " + branch);
+    }
+
+    private HttpRequest github(String path, String token) {
+        return HttpRequest.newBuilder(URI.create(githubBase + path))
+                .timeout(Duration.ofSeconds(10))
+                .header("Authorization", "Bearer " + token.trim())
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("User-Agent", "Echo-Publisher")
+                .GET().build();
     }
 
     private Result testHashnode(PlatformCredentials creds) throws Exception {

@@ -44,7 +44,9 @@ import java.util.stream.Collectors;
 public class PostService {
 
     private static final Logger log = LoggerFactory.getLogger(PostService.class);
-    static final List<String> PLATFORM_KEYS = List.of("devto", "hashnode", "twitter", "linkedin", "medium");
+    static final List<String> PLATFORM_KEYS = List.of("github", "devto", "hashnode", "medium", "hackernoon", "dzone", "twitter", "linkedin");
+    /** Platforms without a publishing API: the writer posts there and marks it as done. */
+    static final Set<String> MANUAL_KEYS = Set.of("medium", "hackernoon", "dzone");
 
     private final PostRepository postRepository;
     private final VersionService versionService;
@@ -263,18 +265,55 @@ public class PostService {
     }
 
     private void dispatch(Post post, Set<String> targets, Map<String, com.echo.dto.PlatformCredentialsDto> overrides) {
-        for (String platformKey : targets) {
-            PlatformStatus existing = post.platforms() == null ? null : post.platforms().get(platformKey);
-            if (existing != null && (existing.status() == PlatformPublishStatus.PUBLISHED
-                    || existing.status() == PlatformPublishStatus.PENDING)) {
-                continue; // idempotent: already done or in flight
+        // The writer's own blog goes first (synchronously): when it succeeds and the post has no
+        // canonical URL yet, the other platforms point back to it as the original.
+        String canonical = post.canonicalUrl() == null || post.canonicalUrl().isBlank() ? null : post.canonicalUrl();
+        if (targets.contains(BLOG_KEY) && shouldDispatch(post, BLOG_KEY)) {
+            publishService.markPending(post.id(), BLOG_KEY);
+            String url = publishService.publishNow(post.id(), BLOG_KEY, parsed(post, bodyFor(post, BLOG_KEY), canonical),
+                    resolveCredentials(post.userId(), BLOG_KEY, overrides));
+            if (canonical == null && url != null && !url.isBlank()) {
+                canonical = url;
+                mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(post.id())),
+                        new Update().set("canonicalUrl", url), Post.class);
             }
-            PlatformCredentials creds = resolveCredentials(post.userId(), platformKey, overrides);
-            String body = post.platformOverrides() != null && post.platformOverrides().containsKey(platformKey)
-                    ? post.platformOverrides().get(platformKey) : post.bodyMarkdown();
-            publishService.markPending(post.id(), platformKey);
-            publishService.publish(post.id(), platformKey, parsed(post, body), creds);
         }
+        for (String platformKey : targets) {
+            if (BLOG_KEY.equals(platformKey) || !shouldDispatch(post, platformKey)) continue;
+            PlatformCredentials creds = resolveCredentials(post.userId(), platformKey, overrides);
+            publishService.markPending(post.id(), platformKey);
+            publishService.publish(post.id(), platformKey, parsed(post, bodyFor(post, platformKey), canonical), creds);
+        }
+    }
+
+    static final String BLOG_KEY = "github";
+
+    /** Idempotent: skip platforms that are already done or in flight. */
+    private static boolean shouldDispatch(Post post, String platformKey) {
+        PlatformStatus existing = post.platforms() == null ? null : post.platforms().get(platformKey);
+        return existing == null || (existing.status() != PlatformPublishStatus.PUBLISHED
+                && existing.status() != PlatformPublishStatus.PENDING);
+    }
+
+    private static String bodyFor(Post post, String platformKey) {
+        return post.platformOverrides() != null && post.platformOverrides().containsKey(platformKey)
+                ? post.platformOverrides().get(platformKey) : post.bodyMarkdown();
+    }
+
+    /** Marks a platform without an API as posted by the writer, optionally with the post's address there. */
+    public PostResponse markManualPosted(String userId, String postId, String platformKey, String url) {
+        owned(userId, postId);
+        if (!MANUAL_KEYS.contains(platformKey)) {
+            throw new IllegalArgumentException("Only Medium, HackerNoon and DZone are marked as posted by hand");
+        }
+        String clean = url == null || url.isBlank() ? null : url.trim();
+        if (clean != null && !clean.matches("(?i)^https?://\\S+$")) {
+            throw new IllegalArgumentException("Paste the full address of the post, starting with https://");
+        }
+        publishService.markPostedByHand(postId, platformKey, clean);
+        mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(postId).and("status").in("DRAFT", "READY", "FAILED")),
+                new Update().set("status", "PUBLISHED"), Post.class);
+        return PostResponse.from(owned(userId, postId));
     }
 
     PlatformCredentials resolveCredentials(String userId, String platformKey,
@@ -290,7 +329,8 @@ public class PostService {
                         encryptionService.decrypt(stored.encryptedAccessToken()),
                         encryptionService.decrypt(stored.encryptedRefreshToken()),
                         encryptionService.decrypt(stored.encryptedClientId()),
-                        encryptionService.decrypt(stored.encryptedClientSecret()));
+                        encryptionService.decrypt(stored.encryptedClientSecret()),
+                        stored.settings());
             }
         }
         return credentialsProvider.getCredentials(platformKey, null);
@@ -299,8 +339,12 @@ public class PostService {
     // ── helpers ──────────────────────────────────────────────────────────────
 
     private ParsedPost parsed(Post post, String markdown) {
+        return parsed(post, markdown, post.canonicalUrl());
+    }
+
+    private ParsedPost parsed(Post post, String markdown, String canonicalUrl) {
         Node ast = markdownParser.parse(markdown == null ? "" : markdown);
-        return new ParsedPost(post.title(), ast, post.tags(), post.coverImageUrl(), post.canonicalUrl());
+        return new ParsedPost(post.title(), ast, post.tags(), post.coverImageUrl(), canonicalUrl, post.metaDescription());
     }
 
     private Post owned(String userId, String id) {

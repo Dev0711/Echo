@@ -36,6 +36,7 @@ const UNDO_MS = 6000;
 export default function DashboardPage() {
   const [route, setRoute] = useState<Route>({ view: 'posts' });
   const [connected, setConnected] = useState<Record<string, boolean>>({});
+  const [platformSettings, setPlatformSettings] = useState<Record<string, Record<string, string>>>({});
   const [creating, setCreating] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [showPublish, setShowPublish] = useState(false);
@@ -64,7 +65,10 @@ export default function DashboardPage() {
     window.addEventListener('hashchange', onHash);
     void loadPosts();
     credentialsApi.getAll()
-      .then(res => setConnected(Object.fromEntries(res.data.map(s => [s.platform, !!s.connected]))))
+      .then(res => {
+        setConnected(Object.fromEntries(res.data.map(s => [s.platform, !!s.connected])));
+        setPlatformSettings(Object.fromEntries(res.data.filter(s => s.settings).map(s => [s.platform, s.settings as Record<string, string>])));
+      })
       .catch(() => { /* connection status is optional */ });
     return () => window.removeEventListener('hashchange', onHash);
   }, [loadPosts]);
@@ -199,13 +203,16 @@ export default function DashboardPage() {
         ? <div className="page"><div className="empty"><h3>This post isn’t here</h3><p>It may have been deleted.</p><button className="btn primary" onClick={() => go('#posts')}>Back to posts</button></div></div>
         : <div className="page" style={{ display: 'grid', placeItems: 'center', minHeight: '50vh' }}><Loader2 className="animate-spin" style={{ color: 'var(--fg-3)' }} /></div>;
     } else if (route.view === 'preview') {
-      screen = <PreviewScreen post={current} markdown={liveMarkdown || current.bodyMarkdown || ''} onBack={() => go(`#edit/${current.id}`)} onPublish={() => { setLiveMarkdown(liveMarkdown || current.bodyMarkdown || ''); setShowPublish(true); }} />;
+      screen = <PreviewScreen hasBlog={!!connected.github} blogUrl={platformSettings.github?.postUrl} post={current} markdown={liveMarkdown || current.bodyMarkdown || ''} onBack={() => go(`#edit/${current.id}`)} onPublish={() => { setLiveMarkdown(liveMarkdown || current.bodyMarkdown || ''); setShowPublish(true); }} />;
     } else {
       screen = <Editor key={current.id} ref={editorRef} post={current} onBack={() => go('#posts')} onPreview={openPreview} onPublish={openPublish} onOpenHistory={openHistory} />;
     }
   } else if (route.view === 'calendar') screen = <CalendarView posts={posts} onOpen={openPost} />;
   else if (route.view === 'analytics') screen = <AnalyticsDashboard />;
-  else if (route.view === 'connections') screen = <ConnectionsView connected={connected} onChanged={(id, on) => setConnected(c => ({ ...c, [id]: on }))} />;
+  else if (route.view === 'connections') screen = <ConnectionsView connected={connected} settings={platformSettings} onChanged={(id, on, st) => {
+    setConnected(c => ({ ...c, [id]: on }));
+    setPlatformSettings(c => { const n = { ...c }; if (st) n[id] = st; else delete n[id]; return n; });
+  }} />;
   else screen = <PostsView posts={posts} isLoading={isLoading} onOpen={openPost} onCreate={newPost} onDelete={deletePost} onRetryFailed={retryFailed} onUnschedule={unschedule} />;
 
   return (
@@ -214,7 +221,7 @@ export default function DashboardPage() {
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
       {current && (
         <>
-          <PublishDialog open={showPublish} onOpenChange={setShowPublish} post={current} connected={connected} markdown={liveMarkdown}
+          <PublishDialog open={showPublish} onOpenChange={setShowPublish} post={current} connected={connected} markdown={liveMarkdown} blogSettings={platformSettings.github}
             flush={flushEditor} onConnect={() => go('#connections')} onPostUpdated={p => updatePost(p.id, p)} />
           <VersionHistoryPanel postId={current.id} currentMarkdown={liveMarkdown} isOpen={showHistory} onClose={() => setShowHistory(false)}
             onRestored={restored => { updatePost(restored.id, restored); editorRef.current?.replaceMarkdown(restored.bodyMarkdown || ''); }} />

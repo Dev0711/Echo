@@ -127,4 +127,16 @@ class MongoMappingTest {
         assertEquals(0, v.words());
         assertNull(v.reason());
     }
+
+    /** Credentials saved before settings existed must still load, with no settings. */
+    @Test
+    void legacyCredentialDocumentsStillLoad() {
+        Document legacy = new Document("_id", new org.bson.types.ObjectId())
+                .append("userId", "u1").append("platform", "devto")
+                .append("encryptedApiKey", "enc").append("connected", true)
+                .append("_class", "com.echo.model.PlatformCredential");
+        com.echo.model.PlatformCredential c = converter.read(com.echo.model.PlatformCredential.class, legacy);
+        assertEquals("devto", c.platform());
+        assertNull(c.settings());
+    }
 }

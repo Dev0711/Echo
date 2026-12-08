@@ -39,7 +39,7 @@ class ConnectionTesterTest {
     @AfterEach
     void stop() { server.stop(0); }
 
-    private ConnectionTester tester() { return new ConnectionTester(base, base + "/graphql"); }
+    private ConnectionTester tester() { return new ConnectionTester(base, base + "/graphql", base); }
 
     @Test
     void devtoReturnsUsernameWhenKeyWorks() {
@@ -79,5 +79,20 @@ class ConnectionTesterTest {
     void missingKeyAndUnknownPlatformAreClearFailures() {
         assertThat(tester().test("devto", new PlatformCredentials(null, null, null, null, null)).message()).contains("Paste");
         assertThat(tester().test("medium", null).ok()).isFalse();
+    }
+
+    @Test
+    void githubNeedsWriteAccessAndAnExistingBranch() {
+        var creds = new PlatformCredentials(null, "gh", null, null, null, java.util.Map.of("repo", "asha/blog"));
+        body = "{\"permissions\":{\"push\":false}}";
+        assertThat(tester().test("github", creds).message()).contains("can't write");
+        body = "{\"permissions\":{\"push\":true}}";
+        var ok = tester().test("github", creds);
+        assertThat(ok.ok()).isTrue();
+        assertThat(ok.account()).isEqualTo("asha/blog · main");
+        assertThat(seenKey.get()).isEqualTo("Bearer gh");
+        status = 404;
+        assertThat(tester().test("github", creds).message()).contains("can't find asha/blog");
+        assertThat(tester().test("github", new PlatformCredentials(null, "gh", null, null, null)).message()).contains("owner/name");
     }
 }

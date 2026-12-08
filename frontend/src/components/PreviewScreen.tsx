@@ -4,21 +4,24 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ChevronLeft } from 'lucide-react';
 import type { Post } from '@/types';
+import { exampleUrl } from '@/lib/github';
 
-type Target = 'devto' | 'hashnode' | 'medium';
-const TABS: [Target, string][] = [['devto', 'Dev.to'], ['hashnode', 'Hashnode'], ['medium', 'Medium']];
+type Target = 'blog' | 'devto' | 'hashnode' | 'medium';
+const TABS: [Target, string][] = [['blog', 'Your blog'], ['devto', 'Dev.to'], ['hashnode', 'Hashnode'], ['medium', 'Medium']];
 const slug = (t: string) => (t || 'untitled').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'untitled';
 
 /** Shows the post roughly as each platform will render it, on desktop or phone width. */
-export function PreviewScreen({ post, markdown, onBack, onPublish }: { post: Post; markdown: string; onBack: () => void; onPublish: () => void }) {
-  const [target, setTarget] = useState<Target>('devto');
+export function PreviewScreen({ post, markdown, onBack, onPublish, hasBlog, blogUrl }: { post: Post; markdown: string; onBack: () => void; onPublish: () => void; hasBlog?: boolean; blogUrl?: string }) {
+  const tabs = TABS.filter(([id]) => id !== 'blog' || hasBlog);
+  const [target, setTarget] = useState<Target>(hasBlog ? 'blog' : 'devto');
   const [device, setDevice] = useState<'desk' | 'mobile'>('desk');
   const tags = post.tags || [];
   const s = slug(post.title);
-  const url = { devto: `dev.to/you/${s}`, hashnode: `you.hashnode.dev/${s}`, medium: `medium.com/@you/${s}` }[target];
-  const tagLine = target === 'devto' ? tags.slice(0, 4).map(t => `#${t}`).join(' ') : target === 'hashnode' ? tags.slice(0, 5).join(' · ') : '';
+  const blogAddress = (blogUrl ? exampleUrl(blogUrl, post.title) : `your-site.dev/blog/${s}`).replace(/^https?:\/\//, '');
+  const url = { blog: blogAddress, devto: `dev.to/you/${s}`, hashnode: `you.hashnode.dev/${s}`, medium: `medium.com/@you/${s}` }[target];
+  const tagLine = target === 'blog' ? `${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · ${Math.max(1, Math.round(markdown.split(/\s+/).filter(Boolean).length / 230))} min read` : target === 'devto' ? tags.slice(0, 4).map(t => `#${t}`).join(' ') : target === 'hashnode' ? tags.slice(0, 5).join(' · ') : '';
   const minutes = Math.max(1, Math.round(markdown.split(/\s+/).filter(Boolean).length / 230));
-  const note = target === 'devto'
+  const note = target === 'blog' ? 'Your blog is the original, so Dev.to and Hashnode link back here. Your site’s own theme decides the final look.' : target === 'devto'
     ? `Dev.to shows only the first 4 tags${tags.length > 4 ? `, so “${tags.slice(4).join('”, “')}” won’t appear` : ''}.${post.canonicalUrl ? ' A canonical link back to your original is added.' : ''}`
     : target === 'hashnode' ? 'Hashnode shows up to 5 tags under the title.'
     : 'Medium is published by hand: in the Publish dialog, copy the post or import it from its live URL.';
@@ -32,7 +35,7 @@ export function PreviewScreen({ post, markdown, onBack, onPublish }: { post: Pos
       </div>
       <div className="pv-bar">
         <div className="seg" role="tablist" aria-label="Platform">
-          {TABS.map(([id, label]) => <button key={id} role="tab" aria-selected={target === id} onClick={() => setTarget(id)}>{label}</button>)}
+          {tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={target === id} onClick={() => setTarget(id)}>{label}</button>)}
         </div>
         <span className="spacer" />
         <div className="seg" role="tablist" aria-label="Device">

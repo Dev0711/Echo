@@ -1,15 +1,13 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as D from '@radix-ui/react-dialog';
-import { renderToStaticMarkup } from 'react-dom/server';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { Check, AlertTriangle, X, Loader2, ExternalLink, Copy, Sparkles, RotateCw, Clock } from 'lucide-react';
+import { Check, AlertTriangle, X, Loader2, ExternalLink, Copy, Sparkles, RotateCw, Clock, ChevronDown } from 'lucide-react';
 import { postsApi, errorMessage } from '@/lib/api';
 import { AUTO_PLATFORMS, MANUAL_PLATFORMS, platformMeta, wordCountOf } from '@/lib/platforms';
 import { formatDateTime } from '@/lib/dates';
 import { toast } from '@/lib/toast';
 import { PlatformMark } from './PlatformMark';
+import { ManualSteps } from './ManualSteps';
 import type { Post, PlatformStatus } from '@/types';
 
 interface Props {
@@ -22,26 +20,27 @@ interface Props {
   /** Saves the editor's pending changes before anything is sent. */
   flush: () => Promise<void>;
   markdown: string;
+  /** Saved GitHub blog settings (repo, folder…), to describe where the post goes. */
+  blogSettings?: Record<string, string> | null;
 }
+
+const MANUAL_KEY = 'echo_manual_targets';
+const loadManual = (): Set<string> => { try { return new Set(JSON.parse(localStorage.getItem(MANUAL_KEY) || '[]')); } catch { return new Set(); } };
+const saveManual = (s: Set<string>) => { try { localStorage.setItem(MANUAL_KEY, JSON.stringify([...s])); } catch { /* ignore */ } };
+
+/** The post's live address: its canonical URL, else the first published link. */
+export const liveUrlOf = (post: Post) =>
+  post.canonicalUrl || Object.values(post.platforms || {}).map(s => (s?.status === 'PUBLISHED' ? s.url : null)).find(Boolean) || null;
 
 type Check = { level: 'error' | 'warn' | 'ok'; text: string };
 
 /** datetime-local value 5 minutes from now, used as the picker's minimum. */
 const localMin = () => { const d = new Date(Date.now() + 5 * 60_000); d.setSeconds(0, 0); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
 
-async function copyRich(html: string, plain: string) {
-  try {
-    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-      await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([plain], { type: 'text/plain' }) })]);
-      return true;
-    }
-    await navigator.clipboard.writeText(plain);
-    return true;
-  } catch { return false; }
-}
-
-export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdated, onConnect, flush, markdown }: Props) {
+export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdated, onConnect, flush, markdown, blogSettings }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [manual, setManual] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [schedule, setSchedule] = useState(false);
   const [when, setWhen] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -60,6 +59,7 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
     if (!open || !post) return;
     setPhase('choose'); setSchedule(false); setWhen(''); setScheduledFor(null); setTitles(null); setSummary('');
     originalTitle.current = post.title;
+    setManual(loadManual()); setExpanded(null);
     setSelected(new Set(AUTO_PLATFORMS.filter(p => connected[p.id] && post.platforms?.[p.id]?.status !== 'PUBLISHED').map(p => p.id)));
     return () => { if (pollRef.current) clearTimeout(pollRef.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -132,14 +132,10 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
     finally { setAiBusy(null); }
   };
 
-  const copyFor = async (id: string) => {
-    const body = renderToStaticMarkup(<ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>);
-    const ok = id === 'medium'
-      ? await copyRich(`<h1>${escapeHtml(post.title)}</h1>${body}`, `${post.title}\n\n${markdown}`)
-      : await copyRich(`<pre>${escapeHtml(`# ${post.title}\n\n${markdown}`)}</pre>`, `# ${post.title}\n\n${markdown}`);
-    if (ok) toast.success(id === 'medium' ? 'Copied. Paste it into a new Medium story.' : 'Markdown copied');
-    else toast.error('Your browser blocked copying. Select the text in Preview and copy it instead.');
-  };
+  const toggleManual = (id: string) => setManual(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); saveManual(n); return n; });
+  const manualChosen = MANUAL_PLATFORMS.filter(p => manual.has(p.id)).map(p => p.id);
+  const live = liveUrlOf(post);
+  const blogWhere = blogSettings?.repo ? `${blogSettings.repo}${blogSettings.folder ? `/${blogSettings.folder}` : ''}` : null;
 
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
@@ -167,7 +163,9 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
                         <PlatformMark id={p.id} />
                         <div style={{ minWidth: 0 }}>
                           <b>{p.name}</b>
-                          <small>{done ? 'Already published' : isConnected ? <>Connected{p.badge ? <> · <span className="pill pro">Pro plan</span></> : null}{post.canonicalUrl ? ' · canonical link added' : ''}</> : 'No key yet'}</small>
+                          <small>{done ? 'Already published' : !isConnected ? 'No key yet'
+                            : p.id === 'github' ? <>Your original · commits to {blogWhere || 'your repo'}</>
+                            : <>Connected{p.badge ? <> · <span className="pill pro">Pro plan</span></> : null}{post.canonicalUrl || selected.has('github') ? ' · links back to your original' : ''}</>}</small>
                         </div>
                         <div className="acts">
                           {done && st?.url && <a className="btn ghost sm" href={st.url} target="_blank" rel="noopener noreferrer" aria-label={`Open on ${p.name}`}><ExternalLink size={14} /></a>}
@@ -176,18 +174,23 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
                       </label>
                     );
                   })}
-                  <p className="sec-t">Publish by hand (no API)</p>
-                  {MANUAL_PLATFORMS.map(p => (
-                    <div key={p.id} className="dest">
-                      <span style={{ width: 16 }} />
-                      <PlatformMark id={p.id} />
-                      <div style={{ minWidth: 0 }}><b>{p.name}</b><small>{p.id === 'medium' ? 'Copy it, or import it from the live URL' : 'Reviewed by their editors'}</small></div>
-                      <div className="acts">
-                        <button type="button" className="btn sm" onClick={() => copyFor(p.id)}><Copy size={13} />Copy</button>
-                        <a className="btn sm" href={p.submitUrl} target="_blank" rel="noopener noreferrer">{p.id === 'medium' ? 'Import' : 'Open'} <ExternalLink size={13} /></a>
+                  <p className="sec-t">Also post by hand (no API)</p>
+                  {MANUAL_PLATFORMS.map(p => {
+                    const done = statusOf(p.id)?.status === 'PUBLISHED';
+                    return (
+                      <div key={p.id}>
+                        <label className={`dest${manual.has(p.id) ? ' on' : ''}`} style={{ cursor: 'pointer' }}>
+                          <input type="checkbox" checked={manual.has(p.id)} onChange={() => toggleManual(p.id)} aria-label={`Also post to ${p.name}`} />
+                          <PlatformMark id={p.id} state={done ? 'ok' : undefined} />
+                          <div style={{ minWidth: 0 }}><b>{p.name}</b><small>{done ? 'Posted' : p.id === 'medium' ? 'Steps to import it, after it’s live' : 'Steps to paste it in, after publishing'}</small></div>
+                          <div className="acts">
+                            {live && !done && <button type="button" className="btn ghost sm" aria-expanded={expanded === p.id} onClick={e => { e.preventDefault(); setExpanded(x => (x === p.id ? null : p.id)); }}>Steps<ChevronDown size={13} /></button>}
+                          </div>
+                        </label>
+                        {expanded === p.id && <div style={{ marginTop: 8 }}><ManualSteps platform={p.id} post={post} markdown={markdown} liveUrl={live} onPosted={onPostUpdated} /></div>}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <div className="dlg-col">
@@ -240,17 +243,23 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
                 </div>
               </div>
               <div className="dlg-foot">
-                <span className="note">{chosen.length === 0 ? 'Pick at least one platform, or connect one.' : `${chosen.length} platform${chosen.length === 1 ? '' : 's'}${post.canonicalUrl ? ' · each links back to your original' : ''}`}</span>
+                <span className="note">{chosen.length === 0 ? (manualChosen.length ? 'Nothing to publish automatically. Echo will show the steps for each site.' : 'Pick at least one platform, or connect one.')
+                  : selected.has('github') && chosen.length > 1 ? 'Your blog goes first so the others can link to it'
+                  : `${chosen.length} platform${chosen.length === 1 ? '' : 's'}${post.canonicalUrl ? ' · each links back to your original' : ''}`}</span>
                 <span className="spacer" />
                 <D.Close className="btn">Cancel</D.Close>
+                {chosen.length === 0 && manualChosen.length > 0 ? (
+                  <button className="btn primary" disabled={blocked} onClick={() => { setTargets([]); setScheduledFor(null); setPhase('result'); }}>Show steps</button>
+                ) : (
                 <button className="btn primary" disabled={blocked || chosen.length === 0 || !whenValid || submitting} onClick={() => submit(chosen)}>
                   {submitting && <Loader2 size={14} className="animate-spin" />}
                   {schedule ? `Schedule for ${chosen.length || ''} platform${chosen.length === 1 ? '' : 's'}` : `Publish to ${chosen.length || ''} platform${chosen.length === 1 ? '' : 's'}`}
                 </button>
+                )}
               </div>
             </>
           ) : (
-            <Result post={post} targets={targets} scheduledFor={scheduledFor} summary={summary} submitting={submitting}
+            <Result post={post} targets={targets} manual={manualChosen} markdown={markdown} onPostUpdated={onPostUpdated} scheduledFor={scheduledFor} summary={summary} submitting={submitting}
               onRetry={id => submit([id], true)} onDone={() => onOpenChange(false)} />
           )}
         </D.Content>
@@ -259,14 +268,15 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
   );
 }
 
-function Result({ post, targets, scheduledFor, summary, submitting, onRetry, onDone }: {
-  post: Post; targets: string[]; scheduledFor: string | null; summary: string; submitting: boolean; onRetry: (id: string) => void; onDone: () => void;
+function Result({ post, targets, manual, markdown, onPostUpdated, scheduledFor, summary, submitting, onRetry, onDone }: {
+  post: Post; targets: string[]; manual: string[]; markdown: string; onPostUpdated: (p: Post) => void;
+  scheduledFor: string | null; summary: string; submitting: boolean; onRetry: (id: string) => void; onDone: () => void;
 }) {
   const st = (id: string) => post.platforms?.[id];
   const live = targets.filter(id => st(id)?.status === 'PUBLISHED');
   const failed = targets.filter(id => st(id)?.status === 'FAILED');
   const pending = targets.length - live.length - failed.length;
-  const link = post.canonicalUrl || live.map(id => st(id)?.url).find(Boolean) || '';
+  const link = liveUrlOf(post) || '';
   const text = summary || post.title;
   const enc = encodeURIComponent;
   const share: [string, string, string, string][] = [
@@ -276,8 +286,9 @@ function Result({ post, targets, scheduledFor, summary, submitting, onRetry, onD
     ['r/', '#ff4500', 'Reddit', `https://www.reddit.com/submit?url=${enc(link)}&title=${enc(post.title)}`],
   ];
 
-  const heading = scheduledFor ? 'Scheduled' : pending > 0 ? 'Publishing…' : live.length === 0 ? 'Publishing failed' : 'Your post is live';
-  const sub = scheduledFor ? `Echo will publish it ${formatDateTime(scheduledFor)}. You can cancel from Posts or the Calendar.`
+  const handOnly = targets.length === 0;
+  const heading = handOnly ? 'Finish by hand' : scheduledFor ? 'Scheduled' : pending > 0 ? 'Publishing…' : live.length === 0 ? 'Publishing failed' : 'Your post is live';
+  const sub = handOnly ? (link ? 'Your post is already live, so Medium can import it from its link.' : 'Copy the post and paste it into each site.') : scheduledFor ? `Echo will publish it ${formatDateTime(scheduledFor)}. You can cancel from Posts or the Calendar.`
     : pending > 0 ? `Sending to ${targets.length} platform${targets.length === 1 ? '' : 's'}. This usually takes a few seconds.`
     : failed.length ? `${live.length} of ${targets.length} platforms published. ${failed.length === 1 ? 'One needs' : `${failed.length} need`} a retry.`
     : `Published to ${live.length} platform${live.length === 1 ? '' : 's'}.`;
@@ -286,7 +297,7 @@ function Result({ post, targets, scheduledFor, summary, submitting, onRetry, onD
     <>
       <div className="dlg-col" style={{ gap: 16 }}>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-          <div className={`big-check${scheduledFor || pending ? ' wait' : ''}`}>{scheduledFor ? <Clock size={22} /> : pending ? <Loader2 size={22} className="animate-spin" /> : live.length ? <Check size={22} /> : <X size={22} />}</div>
+          <div className={`big-check${scheduledFor || pending || handOnly ? ' wait' : ''}`}>{handOnly ? <Copy size={20} /> : scheduledFor ? <Clock size={22} /> : pending ? <Loader2 size={22} className="animate-spin" /> : live.length ? <Check size={22} /> : <X size={22} />}</div>
           <div style={{ minWidth: 0 }}><D.Title asChild><h2 style={{ font: '400 28px/1.1 var(--display)' }}>{heading}</h2></D.Title><p className="muted" style={{ margin: '2px 0 0' }}>{sub}</p></div>
         </div>
         {targets.map(id => {
@@ -310,7 +321,15 @@ function Result({ post, targets, scheduledFor, summary, submitting, onRetry, onD
             </div>
           );
         })}
-        {!scheduledFor && link && (
+        {manual.length > 0 && !scheduledFor && (
+          <>
+            {!handOnly && <p className="sec-t">Finish by hand</p>}
+            {pending > 0 && !link && <p className="hint" style={{ margin: 0 }}>Waiting for your post to go live, so Medium can import it…</p>}
+            {manual.map(id => <ManualSteps key={id} platform={id} post={post} markdown={markdown} liveUrl={link || null} onPosted={onPostUpdated} />)}
+          </>
+        )}
+        {manual.length > 0 && scheduledFor && <p className="hint" style={{ margin: 0 }}>When it goes out, open Publish on this post again for the {manual.map(id => platformMeta(id).name).join(' and ')} steps.</p>}
+        {!scheduledFor && link && !handOnly && (
           <>
             <p className="sec-t">Share it</p>
             <div className="share">{share.map(([m, c, n, u]) => <a key={n} href={u} target="_blank" rel="noopener noreferrer"><b style={{ background: c }}>{m}</b>{n}</a>)}</div>
@@ -328,8 +347,4 @@ function Result({ post, targets, scheduledFor, summary, submitting, onRetry, onD
       </div>
     </>
   );
-}
-
-function escapeHtml(s: string) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
