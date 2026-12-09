@@ -24,7 +24,8 @@ import java.util.Set;
 @Component
 public class HashnodePublisher implements PlatformPublisher {
 
-    static final String DEFAULT_BASE_URL = "https://gql.hashnode.com";
+    /** gql.hashnode.com was retired on 13 May 2026 and now answers with a 301; this is the current API. */
+    static final String DEFAULT_BASE_URL = "https://gql-beta.hashnode.com";
 
     static final String PRO_REQUIRED_MESSAGE =
         "Hashnode API access requires Hashnode Pro for this blog (required since 13 May 2026). "
@@ -44,11 +45,9 @@ public class HashnodePublisher implements PlatformPublisher {
     private final WebClient webClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public HashnodePublisher() {
-        this(DEFAULT_BASE_URL);
-    }
-
-    HashnodePublisher(String baseUrl) {
+    /** The address can be overridden with HASHNODE_API_URL if Hashnode moves its API again. */
+    public HashnodePublisher(
+            @org.springframework.beans.factory.annotation.Value("${echo.platforms.hashnode.base-url:" + DEFAULT_BASE_URL + "}") String baseUrl) {
         this.webClient = WebClient.builder()
             .baseUrl(baseUrl)
             .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
@@ -155,8 +154,12 @@ public class HashnodePublisher implements PlatformPublisher {
         if (json != null && json.path("errors").isArray() && !json.path("errors").isEmpty()) {
             throw new HashnodeApiException(describeErrors(json.path("errors")));
         }
+        if (response.status() >= 300 && response.status() < 400) {
+            throw new HashnodeApiException("Hashnode's API address has moved (HTTP " + response.status()
+                + "). Update Echo, or set HASHNODE_API_URL to Hashnode's current GraphQL address.");
+        }
         if (response.status() < 200 || response.status() >= 300) {
-            String body = response.body() == null || response.body().isBlank() ? "(empty response)" : response.body();
+            String body = response.body() == null || response.body().isBlank() ? "(empty response)" : shorten(response.body());
             throw new HashnodeApiException("Hashnode API error (" + response.status() + "): " + body);
         }
         if (json == null || !json.isObject()) {
@@ -170,12 +173,19 @@ public class HashnodePublisher implements PlatformPublisher {
         for (JsonNode error : errors) {
             String message = error.path("message").asText("");
             String code = error.path("extensions").path("code").asText("");
-            if ("FORBIDDEN".equals(code) && message.contains("Pro")) {
+            if (("FORBIDDEN".equals(code) && message.contains("Pro"))
+                || message.toLowerCase(Locale.ROOT).contains("pro plan")) {
                 return PRO_REQUIRED_MESSAGE;
             }
             messages.add(code.isEmpty() ? message : code + ": " + message);
         }
         return "Hashnode API error: " + String.join("; ", messages);
+    }
+
+    /** Keeps error text readable: HTML tags removed, whitespace collapsed, at most ~200 characters. */
+    static String shorten(String body) {
+        String plain = body.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+        return plain.length() > 200 ? plain.substring(0, 200) + "…" : plain;
     }
 
     private static String textOrNull(JsonNode node) {

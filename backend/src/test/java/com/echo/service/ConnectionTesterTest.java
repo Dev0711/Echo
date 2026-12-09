@@ -95,4 +95,12 @@ class ConnectionTesterTest {
         assertThat(tester().test("github", creds).message()).contains("can't find asha/blog");
         assertThat(tester().test("github", new PlatformCredentials(null, "gh", null, null, null)).message()).contains("owner/name");
     }
+
+    @Test
+    void hashnodeRedirectSaysTheAddressMoved() {
+        status = 301; body = "<html>301 Moved Permanently</html>";
+        var r = tester().test("hashnode", new PlatformCredentials(null, "tok", null, null, null));
+        assertThat(r.ok()).isFalse();
+        assertThat(r.message()).contains("API address has moved");
+    }
 }

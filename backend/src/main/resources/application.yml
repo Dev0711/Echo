@@ -56,6 +56,10 @@ echo:
     cloud-name: ${CLOUDINARY_CLOUD_NAME:YOUR_CLOUD_NAME_HERE}
     api-key: ${CLOUDINARY_API_KEY:YOUR_API_KEY_HERE}
     api-secret: ${CLOUDINARY_API_SECRET:YOUR_API_SECRET_HERE}
+  platforms:
+    hashnode:
+      # Hashnode's GraphQL API. gql.hashnode.com was retired on 13 May 2026.
+      base-url: ${HASHNODE_API_URL:https://gql-beta.hashnode.com}
   gemini:
     api-key: ${GEMINI_API_KEY:}
     model: ${GEMINI_MODEL:gemini-2.5-flash}

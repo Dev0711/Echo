@@ -158,4 +158,30 @@ class HashnodePublisherTest {
         assertThat(result.success()).isFalse();
         assertThat(result.error()).contains("502").contains("Bad Gateway");
     }
+
+    @Test
+    void retiredEndpointRedirectGivesAClearMessageWithoutHtml() {
+        meStatus = 301;
+        meResponse = "<html><head><title>301 Moved Permanently</title></head><body><center>cloudflare</center></body></html>";
+
+        PublishResult result = publisher.publish(new SingleBodyContent("T", "B", List.of()), creds());
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.error()).contains("API address has moved").contains("HASHNODE_API_URL").doesNotContain("<html>");
+    }
+
+    @Test
+    void proPlanMessageWithoutForbiddenCodeIsRecognised() {
+        publishResponse = "{\"data\":null,\"errors\":[{\"message\":\"Publication does not have an active Pro plan. Upgrade in your dashboard to access this via the API.\"}]}";
+
+        PublishResult result = publisher.publish(new SingleBodyContent("T", "B", List.of()), creds());
+
+        assertThat(result.error()).isEqualTo(HashnodePublisher.PRO_REQUIRED_MESSAGE);
+    }
+
+    @Test
+    void usesHashnodesCurrentApiAddressAndShortensHtmlErrors() {
+        assertThat(HashnodePublisher.DEFAULT_BASE_URL).isEqualTo("https://gql-beta.hashnode.com");
+        assertThat(HashnodePublisher.shorten("<b>" + "x".repeat(400) + "</b>")).hasSizeLessThan(210).doesNotContain("<b>");
+    }
 }
