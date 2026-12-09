@@ -7,13 +7,57 @@ import {
 } from '@blocknote/react';
 import '@blocknote/mantine/style.css';
 import './blocknote-theme.css';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { uploadImage } from '@/lib/upload';
-import { toast, useToastStore } from '@/lib/toast';
+import { toast } from '@/lib/toast';
 
 /** Only images can be uploaded for now, so the video, audio and file blocks are left out of the / menu. */
 const HIDDEN_SLASH_ITEMS = new Set(['video', 'audio', 'file']);
+
+/**
+ * "/" items that change what kind of line this is. BlockNote's default adds a new block below when the
+ * line has text; writers expect *this* line to become a heading or list, keeping its text.
+ */
+const TURN_INTO: Record<string, { type: string; props?: Record<string, unknown> }> = {
+  paragraph: { type: 'paragraph' },
+  heading: { type: 'heading', props: { level: 1 } },
+  heading_2: { type: 'heading', props: { level: 2 } },
+  heading_3: { type: 'heading', props: { level: 3 } },
+  quote: { type: 'quote' },
+  code_block: { type: 'codeBlock' },
+  bullet_list: { type: 'bulletListItem' },
+  numbered_list: { type: 'numberedListItem' },
+  check_list: { type: 'checkListItem' },
+};
+
+type InlineItem = { type: string; text?: string; content?: InlineItem[]; [k: string]: unknown };
+
+/** Splits a block's inline content at a character offset, keeping bold/italic/links on both sides. */
+function splitInline(content: InlineItem[], offset: number): [InlineItem[], InlineItem[]] {
+  const before: InlineItem[] = []; const after: InlineItem[] = [];
+  let pos = 0;
+  for (const item of content) {
+    const text = item.type === 'link' ? (item.content || []).map(c => c.text || '').join('') : (item.text ?? '');
+    const len = text.length;
+    if (pos + len <= offset) before.push(item);
+    else if (pos >= offset) after.push(item);
+    else {
+      const cut = offset - pos;
+      if (item.type === 'link') {
+        const [lb, la] = splitInline(item.content || [], cut);
+        before.push({ ...item, content: lb }); after.push({ ...item, content: la });
+      } else {
+        before.push({ ...item, text: text.slice(0, cut) }); after.push({ ...item, text: text.slice(cut) });
+      }
+    }
+    pos += len;
+  }
+  return [before, after];
+}
+
+/** Text blocks whose content can be split at the cursor. */
+const SPLITTABLE = new Set(['paragraph', 'heading', 'quote', 'bulletListItem', 'numberedListItem', 'checkListItem']);
 
 async function uploadFile(file: File): Promise<string> {
   try { return await uploadImage(file); }
@@ -116,43 +160,99 @@ function AiButtons({ onAi }: { onAi: (a: AiToolbarAction) => void }) {
 }
 
 function BlockEditorInner({ onChange, onAi, editorRef, initialBlocks }: BlockEditorProps & { initialBlocks: PartialBlock[] | undefined }) {
-  // uploadFile turns on the image block's Upload tab. Pasted and dropped files are handled below,
-  // so a failed upload never leaves an empty placeholder block behind.
-  const editor = useCreateBlockNote({ initialContent: initialBlocks, uploadFile });
+  // Set below; the paste handler is given to the editor before the editor exists.
+  const pasteRef = useRef<(event: ClipboardEvent) => boolean | undefined>(() => undefined);
+  // uploadFile turns on the image block's Upload tab. Pasted and dropped images are placed by us,
+  // exactly where the writer pastes or drops them.
+  const editor = useCreateBlockNote({
+    initialContent: initialBlocks,
+    uploadFile,
+    pasteHandler: ({ event, defaultPasteHandler }) =>
+      pasteRef.current(event) ?? defaultPasteHandler({ prioritizeMarkdownOverHTML: true, plainTextAsMarkdown: true }),
+  });
 
-  /** Uploads image files and inserts them after the given block (or the cursor's block). */
-  const insertImages = async (files: File[], afterId?: string | null) => {
-    const images = files.filter(f => f.type.startsWith('image/'));
-    if (images.length < files.length) toast.error('Only images can be uploaded for now (JPG, PNG, GIF, WebP or SVG).');
-    let ref: string = (afterId && editor.getBlock(afterId)?.id) || editor.getTextCursorPosition().block.id;
-    for (const file of images) {
-      const id = toast.info(`Uploading ${file.name || 'image'}…`);
-      try {
-        const url = await uploadImage(file);
-        const [inserted] = editor.insertBlocks([{ type: 'image', props: { url, name: file.name } }], ref, 'after');
-        if (inserted) ref = inserted.id;
-        useToastStore.getState().dismiss(id);
-      } catch (e) {
-        useToastStore.getState().dismiss(id);
-        toast.error(e instanceof Error ? e.message : 'The image didn’t upload.');
-      }
-    }
+  type Spot = { blockId: string; where: 'before' | 'after' | 'replace' };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const ed = editor as any; // block types are checked at runtime; BlockNote's generics are very strict
+
+  /** Where the cursor is: replace an empty line, else before/after the line or split it at the cursor. */
+  const spotAtCursor = (): Spot => {
+    const block = editor.getTextCursorPosition().block;
+    const content = Array.isArray(block.content) ? (block.content as InlineItem[]) : null;
+    const length = content ? splitInline(content, Infinity)[0].reduce((n, i) => n + (i.type === 'link' ? (i.content || []).map(c => c.text || '').join('').length : (i.text ?? '').length), 0) : 0;
+    if (block.type === 'paragraph' && length === 0) return { blockId: block.id, where: 'replace' };
+    if (!content || !SPLITTABLE.has(block.type)) return { blockId: block.id, where: 'after' };
+    const offset = editor.prosemirrorState.selection.$from.parentOffset;
+    if (offset <= 0) return { blockId: block.id, where: 'before' };
+    if (offset >= length) return { blockId: block.id, where: 'after' };
+    // Mid-line: split the line at the cursor; new content goes between the two halves.
+    const [before, after] = splitInline(content, offset);
+    ed.updateBlock(block, { content: before });
+    ed.insertBlocks([{ type: block.type, props: block.props, content: after }], block, 'after');
+    return { blockId: block.id, where: 'after' };
   };
 
-  const onPasteCapture = (e: React.ClipboardEvent) => {
-    const files = Array.from(e.clipboardData?.files ?? []);
-    // Rich pastes (e.g. from a web page) carry HTML too; let the editor handle those.
-    if (!files.length || e.clipboardData.types.includes('text/html')) return;
-    e.preventDefault(); e.stopPropagation();
-    void insertImages(files);
+  /** Inserts blocks at a spot and returns them. */
+  const place = (blocks: unknown[], spot: Spot) => {
+    const target = editor.getBlock(spot.blockId);
+    if (!target) return ed.insertBlocks(blocks, editor.document[editor.document.length - 1], 'after');
+    if (spot.where === 'replace') return ed.replaceBlocks([target], blocks).insertedBlocks;
+    return ed.insertBlocks(blocks, target, spot.where);
+  };
+
+  /** Uploads images, showing each one's placeholder where it will appear. */
+  const insertImages = async (files: File[], spot: Spot) => {
+    const images = files.filter(f => f.type.startsWith('image/'));
+    if (images.length < files.length) toast.error('Only images can be uploaded for now (JPG, PNG, GIF, WebP or SVG).');
+    if (!images.length) return;
+    const placeholders = place(images.map(f => ({ type: 'image', props: { name: f.name } })), spot) as { id: string }[];
+    await Promise.all(images.map(async (file, i) => {
+      const id = placeholders[i]?.id;
+      try {
+        const url = await uploadImage(file);
+        if (id && editor.getBlock(id)) ed.updateBlock(id, { props: { url, name: file.name } });
+      } catch (e) {
+        if (id && editor.getBlock(id)) editor.removeBlocks([id]);
+        toast.error(e instanceof Error ? e.message : 'The image didn’t upload.');
+      }
+    }));
+  };
+
+  pasteRef.current = (event: ClipboardEvent) => {
+    const cd = event.clipboardData;
+    if (!cd) return undefined;
+    const files = Array.from(cd.files ?? []);
+    if (files.length && !cd.types.includes('text/html')) { void insertImages(files, spotAtCursor()); return true; }
+
+    const text = cd.getData('text/plain');
+    const html = cd.getData('text/html');
+    const block = editor.getTextCursorPosition().block;
+    // One line, or pasting into code: the default already puts it right at the cursor.
+    if (block.type === 'codeBlock' || !/\n\s*\S/.test((text || '').trim() ? text.trim() : (html ? 'x\nx' : ''))) return undefined;
+
+    event.preventDefault();
+    if (!editor.prosemirrorState.selection.empty) editor.transact(tr => { tr.deleteSelection(); });
+    void (async () => {
+      const parsed = text.trim() ? await editor.tryParseMarkdownToBlocks(text) : await editor.tryParseHTMLToBlocks(html);
+      if (!parsed.length) return;
+      const inserted = place(parsed, spotAtCursor()) as { id: string }[];
+      const last = inserted[inserted.length - 1];
+      if (last) { try { editor.setTextCursorPosition(last.id, 'end'); } catch { /* e.g. an image has no text cursor */ } }
+    })();
+    return true;
   };
 
   const onDropCapture = (e: React.DragEvent) => {
     const files = Array.from(e.dataTransfer?.files ?? []);
     if (!files.length) return; // moving blocks around inside the editor carries no files
     e.preventDefault(); e.stopPropagation();
-    const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-node-type="blockContainer"]');
-    void insertImages(files, under?.getAttribute('data-id'));
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-node-type="blockContainer"]');
+    const id = el?.getAttribute('data-id');
+    const block = id ? editor.getBlock(id) : undefined;
+    if (!el || !block) { void insertImages(files, { blockId: editor.document[editor.document.length - 1].id, where: 'after' }); return; }
+    const empty = block.type === 'paragraph' && Array.isArray(block.content) && block.content.length === 0;
+    const r = el.getBoundingClientRect();
+    void insertImages(files, { blockId: block.id, where: empty ? 'replace' : e.clientY < r.top + r.height / 2 ? 'before' : 'after' });
   };
 
   const emit = async () => {
@@ -190,10 +290,15 @@ function BlockEditorInner({ onChange, onAi, editorRef, initialBlocks }: BlockEdi
   }, [editor, editorRef]);
 
   return (
-    <div className="bn-echo" onPasteCapture={onPasteCapture} onDropCapture={onDropCapture}>
+    <div className="bn-echo" onDropCapture={onDropCapture}>
       <BlockNoteView editor={editor} theme={ECHO_THEME} formattingToolbar={false} slashMenu={false} onChange={() => { void emit(); }}>
         <SuggestionMenuController triggerCharacter="/" getItems={async query =>
-          filterSuggestionItems(getDefaultReactSlashMenuItems(editor).filter(item => !HIDDEN_SLASH_ITEMS.has((item as { key?: string }).key ?? '')), query)} />
+          filterSuggestionItems(getDefaultReactSlashMenuItems(editor)
+            .filter(item => !HIDDEN_SLASH_ITEMS.has((item as { key?: string }).key ?? ''))
+            .map(item => {
+              const turn = TURN_INTO[(item as { key?: string }).key ?? ''];
+              return turn ? { ...item, onItemClick: () => { ed.updateBlock(editor.getTextCursorPosition().block, turn); } } : item;
+            }), query)} />
         <FormattingToolbarController formattingToolbar={() => (
           <FormattingToolbar>
             {onAi && <AiButtons onAi={onAi} />}
