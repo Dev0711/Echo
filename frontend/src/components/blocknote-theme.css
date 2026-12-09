@@ -7,7 +7,8 @@
 .bn-echo [data-content-type="heading"][data-level="1"] .bn-inline-content { font-size: 36px; }
 .bn-echo [data-content-type="heading"][data-level="2"] .bn-inline-content { font-size: 31px; }
 .bn-echo [data-content-type="heading"][data-level="3"] .bn-inline-content { font-size: 25px; }
-.bn-echo [data-content-type="heading"] { margin-top: .9em; }
+/* Space above headings is padding, not margin, so a click there lands in the heading, not the line above. */
+.bn-echo [data-content-type="heading"] { padding-top: .9em; }
 .bn-echo .bn-inline-content code { font: 500 .82em var(--mono); background: var(--sunken); padding: .15em .4em; border-radius: 5px; }
 .bn-echo [data-content-type="codeBlock"] { background: var(--code-bg); color: var(--code-fg); border-radius: 10px; font: 400 13.5px/1.65 var(--mono); }
 .bn-echo [data-content-type="codeBlock"] code { font-family: var(--mono); }

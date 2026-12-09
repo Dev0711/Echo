@@ -33,7 +33,7 @@ public class ConnectionTester {
     private final String githubBase;
 
     public ConnectionTester(@Value("${echo.platforms.devto.base-url:https://dev.to}") String devtoBase,
-                            @Value("${echo.platforms.hashnode.base-url:https://gql.hashnode.com}") String hashnodeBase,
+                            @Value("${echo.platforms.hashnode.base-url:https://gql-beta.hashnode.com}") String hashnodeBase,
                             @Value("${echo.platforms.github.base-url:https://api.github.com}") String githubBase) {
         this.devtoBase = devtoBase;
         this.hashnodeBase = hashnodeBase;
@@ -124,11 +124,15 @@ public class ConnectionTester {
                 .header("Authorization", token.trim())
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
         HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+        if (res.statusCode() >= 300 && res.statusCode() < 400) {
+            return Result.fail("Hashnode's API address has moved (HTTP " + res.statusCode()
+                    + "). Update Echo, or set HASHNODE_API_URL to Hashnode's current GraphQL address.");
+        }
         JsonNode root = res.body() == null || res.body().isBlank() ? mapper.createObjectNode() : mapper.readTree(res.body());
         String error = root.path("errors").path(0).path("message").asText("");
         if (!error.isBlank() || res.statusCode() / 100 != 2) {
             String lower = error.toLowerCase(Locale.ROOT);
-            if (lower.contains("pro")) {
+            if (lower.contains("pro plan") || lower.contains("pro ")) {
                 return Result.fail("Hashnode needs a Pro plan on your blog for API access.");
             }
             if (res.statusCode() == 401 || lower.contains("unauth") || lower.contains("invalid")) {
