@@ -158,7 +158,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(function Editor({ po
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); blockRef.current?.focus(); } }} />
           <BlockEditor key={post.id} editorRef={blockRef} structuredContent={post.structuredContent} markdownContent={post.bodyMarkdown}
             onChange={(sc, md) => { setStructuredContent(sc); setMarkdown(md); }} onAi={startAi} />
-          <div className="ed-foot"><span>{words.toLocaleString()} words</span><span>{Math.max(1, Math.round(words / 230))} min read</span><span className="spacer" /><span>Type / for headings, code, images and more</span></div>
+          <div className="ed-foot"><span>{words.toLocaleString()} words</span><span>{Math.max(1, Math.round(words / 230))} min read</span><span className="spacer" /><span>Type / for headings, code and images · paste or drop images to add them</span></div>
           {ai && (
             <AiReview postId={post.id} state={ai} context={markdown} onChange={setAi} onClose={() => setAi(null)}
               onAccept={async (text) => {
