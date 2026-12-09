@@ -1,8 +1,7 @@
 'use client';
 import { useRef, useState } from 'react';
 import { ImagePlus, Loader2 } from 'lucide-react';
-import { auth } from '@/lib/auth';
-import { BACKEND_URL } from '@/lib/config';
+import { uploadImage } from '@/lib/upload';
 import { toast } from '@/lib/toast';
 
 /** Cover image above the title: "+ Add cover" when empty, the image with Change/Remove when set. */
@@ -11,20 +10,10 @@ export function CoverImage({ url, onChange }: { url?: string | null; onChange: (
   const fileRef = useRef<HTMLInputElement>(null);
 
   const upload = async (file: File) => {
-    if (!file.type.startsWith('image/')) { toast.error('Choose an image file (JPG, PNG, GIF or WebP).'); return; }
     setUploading(true);
-    try {
-      const sigRes = await fetch(`${BACKEND_URL}/api/media/signature`, { headers: { Authorization: `Bearer ${auth.getToken()}` } });
-      if (!sigRes.ok) throw new Error('signature');
-      const sig = await sigRes.json();
-      const form = new FormData();
-      form.append('file', file); form.append('api_key', sig.apiKey); form.append('timestamp', String(sig.timestamp)); form.append('signature', sig.signature);
-      const res = await fetch(`https://api.cloudinary.com/v1_1/${sig.cloudName}/image/upload`, { method: 'POST', body: form });
-      const data = await res.json();
-      if (data.secure_url) onChange(data.secure_url); else throw new Error('upload');
-    } catch {
-      toast.error('The cover image didn’t upload. Check your connection and try again.');
-    } finally { setUploading(false); }
+    try { onChange(await uploadImage(file)); }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'The cover image didn’t upload.'); }
+    finally { setUploading(false); }
   };
 
   const input = <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ''; }} />;

@@ -1,13 +1,24 @@
 'use client';
-import { BlockNoteEditor, PartialBlock } from '@blocknote/core';
+import { BlockNoteEditor, PartialBlock, filterSuggestionItems } from '@blocknote/core';
 import { BlockNoteView } from '@blocknote/mantine';
 import {
   useCreateBlockNote, FormattingToolbar, FormattingToolbarController, getFormattingToolbarItems, useComponentsContext,
+  SuggestionMenuController, getDefaultReactSlashMenuItems,
 } from '@blocknote/react';
 import '@blocknote/mantine/style.css';
 import './blocknote-theme.css';
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
+import { uploadImage } from '@/lib/upload';
+import { toast, useToastStore } from '@/lib/toast';
+
+/** Only images can be uploaded for now, so the video, audio and file blocks are left out of the / menu. */
+const HIDDEN_SLASH_ITEMS = new Set(['video', 'audio', 'file']);
+
+async function uploadFile(file: File): Promise<string> {
+  try { return await uploadImage(file); }
+  catch (e) { toast.error(e instanceof Error ? e.message : 'The image didn’t upload.'); throw e; }
+}
 
 export interface EditorSelection {
   from: number;
@@ -105,7 +116,44 @@ function AiButtons({ onAi }: { onAi: (a: AiToolbarAction) => void }) {
 }
 
 function BlockEditorInner({ onChange, onAi, editorRef, initialBlocks }: BlockEditorProps & { initialBlocks: PartialBlock[] | undefined }) {
-  const editor = useCreateBlockNote({ initialContent: initialBlocks });
+  // uploadFile turns on the image block's Upload tab. Pasted and dropped files are handled below,
+  // so a failed upload never leaves an empty placeholder block behind.
+  const editor = useCreateBlockNote({ initialContent: initialBlocks, uploadFile });
+
+  /** Uploads image files and inserts them after the given block (or the cursor's block). */
+  const insertImages = async (files: File[], afterId?: string | null) => {
+    const images = files.filter(f => f.type.startsWith('image/'));
+    if (images.length < files.length) toast.error('Only images can be uploaded for now (JPG, PNG, GIF, WebP or SVG).');
+    let ref: string = (afterId && editor.getBlock(afterId)?.id) || editor.getTextCursorPosition().block.id;
+    for (const file of images) {
+      const id = toast.info(`Uploading ${file.name || 'image'}…`);
+      try {
+        const url = await uploadImage(file);
+        const [inserted] = editor.insertBlocks([{ type: 'image', props: { url, name: file.name } }], ref, 'after');
+        if (inserted) ref = inserted.id;
+        useToastStore.getState().dismiss(id);
+      } catch (e) {
+        useToastStore.getState().dismiss(id);
+        toast.error(e instanceof Error ? e.message : 'The image didn’t upload.');
+      }
+    }
+  };
+
+  const onPasteCapture = (e: React.ClipboardEvent) => {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    // Rich pastes (e.g. from a web page) carry HTML too; let the editor handle those.
+    if (!files.length || e.clipboardData.types.includes('text/html')) return;
+    e.preventDefault(); e.stopPropagation();
+    void insertImages(files);
+  };
+
+  const onDropCapture = (e: React.DragEvent) => {
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (!files.length) return; // moving blocks around inside the editor carries no files
+    e.preventDefault(); e.stopPropagation();
+    const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-node-type="blockContainer"]');
+    void insertImages(files, under?.getAttribute('data-id'));
+  };
 
   const emit = async () => {
     const blocks = editor.document;
@@ -142,8 +190,10 @@ function BlockEditorInner({ onChange, onAi, editorRef, initialBlocks }: BlockEdi
   }, [editor, editorRef]);
 
   return (
-    <div className="bn-echo">
-      <BlockNoteView editor={editor} theme={ECHO_THEME} formattingToolbar={false} onChange={() => { void emit(); }}>
+    <div className="bn-echo" onPasteCapture={onPasteCapture} onDropCapture={onDropCapture}>
+      <BlockNoteView editor={editor} theme={ECHO_THEME} formattingToolbar={false} slashMenu={false} onChange={() => { void emit(); }}>
+        <SuggestionMenuController triggerCharacter="/" getItems={async query =>
+          filterSuggestionItems(getDefaultReactSlashMenuItems(editor).filter(item => !HIDDEN_SLASH_ITEMS.has((item as { key?: string }).key ?? '')), query)} />
         <FormattingToolbarController formattingToolbar={() => (
           <FormattingToolbar>
             {onAi && <AiButtons onAi={onAi} />}
