@@ -47,6 +47,8 @@ build/
 *.json
 !package.json
 !tsconfig.json
+# The frontend lockfile is committed on purpose: fast `npm ci` installs and the same versions everywhere.
+!package-lock.json
 
 # Logs
 *.log

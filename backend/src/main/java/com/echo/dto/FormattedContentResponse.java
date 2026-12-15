@@ -27,6 +27,13 @@ public class FormattedContentResponse {
                     .body(single.body())
                     .tags(single.tags())
                     .build();
+        } else if (content instanceof com.echo.platform.common.MarkdownFileContent file) {
+            return FormattedContentResponse.builder()
+                    .type("SINGLE_BODY")
+                    .title(file.title())
+                    .body(file.markdown())
+                    .tags(file.tags())
+                    .build();
         } else if (content instanceof com.echo.platform.common.ChunkedContent chunked) {
             return FormattedContentResponse.builder()
                     .type("CHUNKED")

@@ -33,12 +33,12 @@ management:
         include: health,info,metrics
   endpoint:
     health:
-      show-details: always
+      show-details: when-authorized
 
 logging:
   level:
-    com.echo: DEBUG
-    org.springframework.security: DEBUG
+    com.echo: INFO
+    org.springframework.security: WARN
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
 
@@ -56,6 +56,14 @@ echo:
     cloud-name: ${CLOUDINARY_CLOUD_NAME:YOUR_CLOUD_NAME_HERE}
     api-key: ${CLOUDINARY_API_KEY:YOUR_API_KEY_HERE}
     api-secret: ${CLOUDINARY_API_SECRET:YOUR_API_SECRET_HERE}
+  platforms:
+    hashnode:
+      # Hashnode's GraphQL API. gql.hashnode.com was retired on 13 May 2026.
+      base-url: ${HASHNODE_API_URL:https://gql-beta.hashnode.com}
   gemini:
     api-key: ${GEMINI_API_KEY:}
-    model: ${GEMINI_MODEL:gemini-3.6-flash}
+    model: ${GEMINI_MODEL:gemini-2.5-flash}
+    # How long to wait for an answer. Models that "think" first can take a while.
+    timeout-seconds: ${GEMINI_TIMEOUT_SECONDS:90}
+    # Optional. 0 turns thinking off on models that allow it, which makes answers much faster.
+    thinking-budget: ${GEMINI_THINKING_BUDGET:}

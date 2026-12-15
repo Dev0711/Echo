@@ -22,7 +22,8 @@ public class DevToFormatter implements PlatformFormatter {
         return new SingleBodyContent(
             post.title(),
             htmlBody,
-            post.tags()
+            post.tags(),
+            post.canonicalUrl()
         );
     }
 

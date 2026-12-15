@@ -7,11 +7,18 @@ import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface PostRepository extends MongoRepository<Post, String> {
+    List<Post> findByUserIdOrderByUpdatedAtDesc(String userId);
+
+    Optional<Post> findByIdAndUserId(String id, String userId);
+
     List<Post> findByStatusAndScheduledAtLessThanEqual(String status, LocalDateTime date);
 
-    @Query(value = "{}", fields = "{ '_id': 0, 'status': 1, 'platforms': 1, 'tags': 1, 'createdAt': 1, 'bodyMarkdown': 1 }")
-    List<Post> findAllForAnalytics();
+    @Query(value = "{ 'userId': ?0 }",
+            fields = "{ '_id': 0, 'status': 1, 'platforms': 1, 'tags': 1, 'createdAt': 1, 'bodyMarkdown': 1 }",
+            sort = "{ 'updatedAt': -1 }")
+    List<Post> findForAnalyticsByUserId(String userId);
 }

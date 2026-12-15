@@ -1,17 +1,17 @@
 <div align="center">
-  <h1>🚀 Echo Platform</h1>
+  <h1> Echo Platform</h1>
   <p><strong>Write once, publish everywhere.</strong></p>
-  <p>A unified content creation platform that lets you author in Markdown and intelligently reshape and publish your content across Dev.to, Hashnode, X (Twitter), LinkedIn, and Medium.</p>
+  <p>A unified content creation platform that lets you author in Markdown and publish it to developer communities: Dev.to and Hashnode automatically, and Medium, HackerNoon and DZone with copy-and-open help.</p>
 </div>
 
 ---
 
-## ✨ Key Features
+## Key Features
 
 - ✍️ **Write Once in Markdown** — Full CommonMark + extensions support. Use a rich block-based editor or raw Markdown.
 - 🔄 **Auto-Save & Version History** — Never lose a draft. Continuous background saving and full version control.
 - 🤖 **AI Assistant Built-in** — Fix grammar, generate tags, write summaries, and improve introductions using Gemini AI directly in the editor.
-- 📱 **Per-Platform Previews** — See exactly how your post will render on Dev.to, Twitter (threads), LinkedIn, etc., before you hit publish.
+- 📱 **Per-Platform Previews** — See how your post will look on Dev.to, Hashnode and Medium, on desktop and mobile, before you publish.
 - ⚡ **Idempotent Publishing** — If a platform fails to publish, just retry. Echo remembers where it succeeded.
 - 🖼️ **Seamless Media Handling** — Upload images seamlessly with integrated Cloudinary support.
 
@@ -106,18 +106,6 @@ See `.env.example` in both `backend/` and `frontend/` directories.
 | `TWITTER_API_KEY` | X (Twitter) API Key |
 | `LINKEDIN_CLIENT_ID` | LinkedIn OAuth Client ID |
 
----
-
-## 🏗️ Architecture Overview
-
-```mermaid
-graph LR
-    A[Editor (Next.js)] -->|Saves Markdown| B(MongoDB)
-    A -->|Publish Request| C{Transform Layer}
-    C -->|Thread formatting| D[Twitter/X]
-    C -->|HTML/MD formatting| E[Dev.to]
-    C -->|Plain text formatting| F[LinkedIn]
-```
 
 ---
 

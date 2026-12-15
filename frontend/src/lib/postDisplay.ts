@@ -1,0 +1,48 @@
+import type { Post, PlatformStatus } from '@/types';
+import type { MarkState } from '@/components/PlatformMark';
+import { timeAgo, formatDateTime } from './dates';
+
+const GRADIENTS: [string, string][] = [
+  ['#2f4ad0', '#5b74ff'], ['#0c8c3c', '#3fbf7f'], ['#a15c00', '#e7a54a'], ['#c22f2f', '#f07a7a'],
+  ['#24292f', '#5d6673'], ['#6b3fd1', '#a88bff'], ['#0f6e8c', '#43b3d6'],
+];
+
+/** A stable cover colour for posts without a cover image. */
+export function gradientFor(id: string): string {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  const [a, b] = GRADIENTS[h % GRADIENTS.length];
+  return `linear-gradient(135deg, ${a}, ${b})`;
+}
+
+export const hasFailedPlatform = (p: Post) => Object.values(p.platforms || {}).some(s => s?.status === 'FAILED');
+export const needsAttention = (p: Post) => p.status === 'FAILED' || (p.status === 'PUBLISHED' && hasFailedPlatform(p));
+export const isDraft = (p: Post) => p.status === 'DRAFT' || p.status === 'READY';
+
+/** Platforms this post has been sent to (or is queued for), with a status dot. */
+export function platformStates(p: Post): [string, MarkState][] {
+  if (p.status === 'SCHEDULED') return (p.scheduledPlatforms || []).map(id => [id, 'wait']);
+  return (Object.entries(p.platforms || {}) as [string, PlatformStatus][])
+    .filter(([, s]) => s && s.status !== 'NOT_STARTED')
+    .map(([id, s]) => [id, s.status === 'PUBLISHED' || s.status === 'MANUAL_REQUIRED' ? 'ok' : s.status === 'FAILED' ? 'bad' : 'wait']);
+}
+
+export function statusPill(p: Post): { cls: string; label: string } {
+  if (needsAttention(p)) {
+    const n = Object.values(p.platforms || {}).filter(s => s?.status === 'FAILED').length;
+    return { cls: 'fail', label: p.status === 'FAILED' ? 'Failed' : `${n} failed` };
+  }
+  if (p.status === 'SCHEDULED') return { cls: 'sched', label: 'Scheduled' };
+  if (p.status === 'PUBLISHED') return { cls: 'pub', label: 'Published' };
+  return { cls: 'draft', label: 'Draft' };
+}
+
+export function whenLabel(p: Post): string {
+  if (p.status === 'SCHEDULED' && p.scheduledAt) return `Scheduled ${formatDateTime(p.scheduledAt)}`;
+  if (p.status === 'PUBLISHED') {
+    const times = Object.values(p.platforms || {}).map(s => s?.publishedAt).filter(Boolean) as string[];
+    const last = times.sort().at(-1);
+    return `Published ${timeAgo(last || p.updatedAt)}`;
+  }
+  return `Edited ${timeAgo(p.updatedAt)}`;
+}
