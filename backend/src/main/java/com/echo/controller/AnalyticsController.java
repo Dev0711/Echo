@@ -26,7 +26,7 @@ public class AnalyticsController {
 
     @GetMapping("/summary")
     public AnalyticsSummaryResponse getSummary() {
-        List<Post> posts = postRepository.findAll();
+        List<Post> posts = postRepository.findAllForAnalytics();
 
         int totalPosts = posts.size();
         int draftPosts = 0;
