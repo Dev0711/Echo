@@ -19,7 +19,7 @@ import { PreviewScreen } from '@/components/PreviewScreen';
 import { PublishDialog } from '@/components/PublishDialog';
 import { VersionHistoryPanel } from '@/components/VersionHistoryPanel';
 import { Pencil, Moon, Send, FileText, ArrowRight, Loader2 } from 'lucide-react';
-import type { Post } from '@/types';
+import type { PostSummary } from '@/types';
 
 /** Screens live in the URL hash so Back/Forward and reloads work: #posts, #edit/<id>, #preview/<id>… */
 type Route = { view: NavView } | { view: 'edit' | 'preview'; id: string };
@@ -42,18 +42,18 @@ export default function DashboardPage() {
   const [showPublish, setShowPublish] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [liveMarkdown, setLiveMarkdown] = useState('');
-  const [missing, setMissing] = useState(false);
-  const { posts, setPosts, addPost, updatePost, removePost, isLoading, setLoading } = usePostStore();
+  const [detailError, setDetailError] = useState<{ id: string; message: string } | null>(null);
+  const { posts, setPosts, addPost, updatePost, removePost, isLoading, setLoading, currentPost, setCurrentPost } = usePostStore();
   const editorRef = useRef<EditorHandle>(null);
   const pendingDeletes = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const currentId = route.view === 'edit' || route.view === 'preview' ? route.id : null;
-  const current = currentId ? posts.find(p => p.id === currentId) ?? null : null;
+  const current = currentPost?.id === currentId ? currentPost : null;
 
   // ── Loading ─────────────────────────────────────────────────────────────
   const loadPosts = useCallback(async () => {
     setLoading(true);
-    try { setPosts((await postsApi.getAll()).data); }
+    try { setPosts((await postsApi.getSummaries()).data.filter(p => !pendingDeletes.current.has(p.id))); }
     catch (e) { toast.error(errorMessage(e, 'Could not load your posts.')); }
     finally { setLoading(false); }
   }, [setLoading, setPosts]);
@@ -73,16 +73,24 @@ export default function DashboardPage() {
     return () => window.removeEventListener('hashchange', onHash);
   }, [loadPosts]);
 
-  // A post opened by URL that isn't in the list yet (e.g. a reload straight into the editor).
   useEffect(() => {
-    if (!currentId || current || isLoading) { setMissing(false); return; }
-    let cancelled = false;
-    postsApi.getById(currentId).then(({ data }) => { if (!cancelled) addPost(data); }).catch(() => { if (!cancelled) setMissing(true); });
-    return () => { cancelled = true; };
-  }, [currentId, current, isLoading, addPost]);
+    setCurrentPost(null);
+    setDetailError(null);
+    setLiveMarkdown('');
+    setShowPublish(false);
+    setShowHistory(false);
+    if (!currentId || pendingDeletes.current.has(currentId)) return;
+    const request = new AbortController();
+    postsApi.getById(currentId, request.signal)
+      .then(({ data }) => { if (!request.signal.aborted) setCurrentPost(data); })
+      .catch(e => {
+        if (!request.signal.aborted) setDetailError({ id: currentId, message: errorMessage(e, 'Could not load this post.') });
+      });
+    return () => request.abort();
+  }, [currentId, setCurrentPost]);
 
   // ── Actions ─────────────────────────────────────────────────────────────
-  const openPost = useCallback((p: Post) => go(`#edit/${p.id}`), []);
+  const openPost = useCallback((p: PostSummary) => go(`#edit/${p.id}`), []);
 
   const newPost = useCallback(async () => {
     if (creating) return;
@@ -95,13 +103,13 @@ export default function DashboardPage() {
   }, [creating, addPost]);
 
   /** Deletes after a short delay so the toast's Undo can bring the post back. */
-  const deletePost = useCallback((p: Post) => {
+  const deletePost = useCallback((p: PostSummary) => {
     removePost(p.id);
     if (currentId === p.id) go('#posts');
     const timer = setTimeout(async () => {
-      pendingDeletes.current.delete(p.id);
       try { await postsApi.remove(p.id); }
       catch (e) { addPost(p); toast.error(errorMessage(e, 'Could not delete the post. It’s back in your list.')); }
+      finally { pendingDeletes.current.delete(p.id); }
     }, UNDO_MS);
     pendingDeletes.current.set(p.id, timer);
     const name = p.title || 'Untitled';
@@ -110,7 +118,7 @@ export default function DashboardPage() {
       onClick: () => {
         clearTimeout(pendingDeletes.current.get(p.id)); pendingDeletes.current.delete(p.id);
         const list = usePostStore.getState().posts;
-        setPosts([...list, p].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')));
+        setPosts([...list.filter(post => post.id !== p.id), p].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')));
       },
     });
   }, [removePost, addPost, setPosts, currentId]);
@@ -129,12 +137,12 @@ export default function DashboardPage() {
     return () => window.removeEventListener('pagehide', flush);
   }, []);
 
-  const unschedule = useCallback(async (p: Post) => {
+  const unschedule = useCallback(async (p: PostSummary) => {
     try { const { data } = await postsApi.unschedule(p.id); updatePost(p.id, data); toast.success('Schedule cancelled. It’s back in your drafts.'); }
     catch (e) { toast.error(errorMessage(e)); }
   }, [updatePost]);
 
-  const retryFailed = useCallback(async (p: Post) => {
+  const retryFailed = useCallback(async (p: PostSummary) => {
     const failed = Object.entries(p.platforms || {}).filter(([, s]) => s?.status === 'FAILED').map(([id]) => id);
     if (!failed.length) return;
     try {
@@ -145,6 +153,11 @@ export default function DashboardPage() {
   }, [loadPosts]);
 
   const flushEditor = useCallback(async () => { await editorRef.current?.flush(); }, []);
+  const backFromEditor = useCallback(async () => {
+    const hash = window.location.hash;
+    await flushEditor();
+    if (window.location.hash === hash) go('#posts');
+  }, [flushEditor]);
   const openPublish = useCallback(async () => {
     if (!current) return;
     setLiveMarkdown(editorRef.current?.getMarkdown() ?? current.bodyMarkdown ?? '');
@@ -175,7 +188,7 @@ export default function DashboardPage() {
   }, [newPost, paletteOpen, showPublish]);
 
   const commands = useMemo<Command[]>(() => {
-    const status = (p: Post) => (p.status === 'PUBLISHED' ? 'Published' : p.status === 'SCHEDULED' ? 'Scheduled' : p.status === 'FAILED' ? 'Failed' : 'Draft');
+    const status = (p: PostSummary) => (p.status === 'PUBLISHED' ? 'Published' : p.status === 'SCHEDULED' ? 'Scheduled' : p.status === 'FAILED' ? 'Failed' : 'Draft');
     return [
       { id: 'new', group: 'Actions', label: 'New post', hint: 'N', icon: <Pencil size={16} />, run: () => { void newPost(); } },
       { id: 'theme', group: 'Actions', label: `Switch to ${currentTheme() === 'dark' ? 'light' : 'dark'} mode`, icon: <Moon size={16} />, run: () => setTheme(currentTheme() === 'dark' ? 'light' : 'dark') },
@@ -199,13 +212,13 @@ export default function DashboardPage() {
   let screen: React.ReactNode;
   if (route.view === 'edit' || route.view === 'preview') {
     if (!current) {
-      screen = missing
-        ? <div className="page"><div className="empty"><h3>This post isn’t here</h3><p>It may have been deleted.</p><button className="btn primary" onClick={() => go('#posts')}>Back to posts</button></div></div>
+      screen = detailError?.id === currentId || pendingDeletes.current.has(route.id)
+        ? <div className="page"><div className="empty"><h3>Could not open post</h3><p>{detailError?.id === currentId ? detailError.message : 'This post was deleted.'}</p><button className="btn primary" onClick={() => go('#posts')}>Back to posts</button></div></div>
         : <div className="page" style={{ display: 'grid', placeItems: 'center', minHeight: '50vh' }}><Loader2 className="animate-spin" style={{ color: 'var(--fg-3)' }} /></div>;
     } else if (route.view === 'preview') {
       screen = <PreviewScreen hasBlog={!!connected.github} blogUrl={platformSettings.github?.postUrl} post={current} markdown={liveMarkdown || current.bodyMarkdown || ''} onBack={() => go(`#edit/${current.id}`)} onPublish={() => { setLiveMarkdown(liveMarkdown || current.bodyMarkdown || ''); setShowPublish(true); }} />;
     } else {
-      screen = <Editor key={current.id} ref={editorRef} post={current} onBack={() => go('#posts')} onPreview={openPreview} onPublish={openPublish} onOpenHistory={openHistory} />;
+      screen = <Editor key={current.id} ref={editorRef} post={current} onBack={backFromEditor} onPreview={openPreview} onPublish={openPublish} onOpenHistory={openHistory} />;
     }
   } else if (route.view === 'calendar') screen = <CalendarView posts={posts} onOpen={openPost} />;
   else if (route.view === 'analytics') screen = <AnalyticsDashboard />;

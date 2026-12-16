@@ -1,6 +1,7 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import type {
   Post,
+  PostSummary,
   PostCreateRequest,
   PostAutosaveRequest,
   PublishRequest,
@@ -50,7 +51,8 @@ api.interceptors.response.use(
 
 export const postsApi = {
   getAll: () => api.get<Post[]>('/posts'),
-  getById: (id: string) => api.get<Post>(`/posts/${id}`),
+  getSummaries: () => api.get<PostSummary[]>('/posts/summaries'),
+  getById: (id: string, signal?: AbortSignal) => api.get<Post>(`/posts/${id}`, { signal }),
   create: (data: Partial<PostCreateRequest>) => api.post<Post>('/posts', data),
   autosave: (id: string, data: PostAutosaveRequest) => api.patch<Post>(`/posts/${id}/autosave`, data),
   preview: (id: string) => api.get<PreviewResponse>(`/posts/${id}/preview`),

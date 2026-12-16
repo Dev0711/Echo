@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { format, subDays, eachDayOfInterval } from 'date-fns';
 import { usePostStore } from '@/lib/store';
-import { platformMeta, wordCountOf } from '@/lib/platforms';
+import { platformMeta } from '@/lib/platforms';
 import { parseServerDate } from '@/lib/dates';
 import { PlatformMark } from './PlatformMark';
 
@@ -28,7 +28,7 @@ export function AnalyticsDashboard() {
       const key = format(day, 'yyyy-MM-dd');
       return { date: format(day, 'MMM d'), posts: posts.filter(p => { const d = parseServerDate(p.createdAt); return d && format(d, 'yyyy-MM-dd') === key; }).length };
     });
-    const words = posts.reduce((a, p) => a + wordCountOf(p.bodyMarkdown), 0);
+    const words = posts.reduce((a, p) => a + p.wordCount, 0);
     return {
       total: posts.length, published, scheduled, drafts, failed, words,
       avgWords: posts.length ? Math.round(words / posts.length) : 0,

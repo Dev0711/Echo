@@ -3,6 +3,7 @@ package com.echo.service;
 import com.echo.dto.PostAutosaveRequest;
 import com.echo.dto.PostCreateRequest;
 import com.echo.dto.PostResponse;
+import com.echo.dto.PostSummaryResponse;
 import com.echo.dto.PreviewResponse;
 import com.echo.dto.PublishRequest;
 import com.echo.dto.VersionSummary;
@@ -80,6 +81,10 @@ public class PostService {
 
     public List<PostResponse> getAllPosts(String userId) {
         return postRepository.findByUserIdOrderByUpdatedAtDesc(userId).stream().map(PostResponse::from).toList();
+    }
+
+    public List<PostSummaryResponse> getPostSummaries(String userId) {
+        return postRepository.findForSummaryByUserId(userId).stream().map(PostSummaryResponse::from).toList();
     }
 
     public PostResponse getPost(String userId, String id) {

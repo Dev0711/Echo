@@ -1,15 +1,24 @@
 import { create } from 'zustand';
-import type { Post, PostStatus, PlatformStatus } from '@/types';
+import type { Post, PostSummary, PlatformStatus } from '@/types';
+import { excerptOf, wordCountOf } from './platforms';
+
+function summarize(post: (Post | PostSummary) & Partial<Post>): PostSummary {
+  const { id, title, tags, coverImageUrl, status, createdAt, updatedAt, platforms, scheduledAt, scheduledPlatforms } = post;
+  const useSummary = post.bodyMarkdown === undefined && 'excerpt' in post;
+  const excerpt = useSummary ? post.excerpt : excerptOf(post.bodyMarkdown);
+  const wordCount = useSummary ? post.wordCount : wordCountOf(post.bodyMarkdown);
+  return { id, title, tags, coverImageUrl, status, createdAt, updatedAt, platforms, scheduledAt, scheduledPlatforms, excerpt, wordCount };
+}
 
 interface PostState {
-  posts: Post[];
+  posts: PostSummary[];
   currentPost: Post | null;
   isLoading: boolean;
   error: string | null;
   
   // Actions
-  setPosts: (posts: Post[]) => void;
-  addPost: (post: Post) => void;
+  setPosts: (posts: PostSummary[]) => void;
+  addPost: (post: Post | PostSummary) => void;
   updatePost: (id: string, updates: Partial<Post>) => void;
   removePost: (id: string) => void;
   setCurrentPost: (post: Post | null) => void;
@@ -26,9 +35,9 @@ export const usePostStore = create<PostState>()(
       error: null,
       
       setPosts: (posts) => set({ posts }),
-      addPost: (post) => set((state) => ({ posts: [post, ...state.posts] })),
+      addPost: (post) => set((state) => ({ posts: [summarize(post), ...state.posts.filter(p => p.id !== post.id)] })),
       updatePost: (id, updates) => set((state) => ({
-        posts: state.posts.map((p) => (p.id === id ? { ...p, ...updates } : p)),
+        posts: state.posts.map((p) => (p.id === id ? summarize({ ...p, ...updates }) : p)),
         currentPost: state.currentPost?.id === id ? { ...state.currentPost, ...updates } : state.currentPost,
       })),
       removePost: (id) => set((state) => ({

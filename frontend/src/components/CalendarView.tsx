@@ -2,10 +2,10 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { parseServerDate } from '@/lib/dates';
-import type { Post } from '@/types';
+import type { PostSummary } from '@/types';
 
-interface Props { posts: Post[]; onOpen: (post: Post) => void }
-interface Ev { post: Post; date: Date; kind: 'scheduled' | 'published' }
+interface Props { posts: PostSummary[]; onOpen: (post: PostSummary) => void }
+interface Ev { post: PostSummary; date: Date; kind: 'scheduled' | 'published' }
 
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 const time = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

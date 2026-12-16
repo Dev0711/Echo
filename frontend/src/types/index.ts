@@ -38,6 +38,12 @@ export interface Post {
   seoImageUrl?: string;
 }
 
+export type PostSummary = Pick<Post, 'id' | 'title' | 'tags' | 'coverImageUrl' | 'status' |
+  'createdAt' | 'updatedAt' | 'platforms' | 'scheduledAt' | 'scheduledPlatforms'> & {
+  excerpt: string;
+  wordCount: number;
+};
+
 export interface PostCreateRequest {
   title: string;
   bodyMarkdown: string;

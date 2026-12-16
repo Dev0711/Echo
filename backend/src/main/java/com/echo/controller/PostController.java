@@ -5,6 +5,7 @@ import com.echo.dto.AiAssistResponse;
 import com.echo.dto.PostAutosaveRequest;
 import com.echo.dto.PostCreateRequest;
 import com.echo.dto.PostResponse;
+import com.echo.dto.PostSummaryResponse;
 import com.echo.dto.PreviewResponse;
 import com.echo.dto.PublishRequest;
 import com.echo.dto.VersionSummary;
@@ -43,6 +44,11 @@ public class PostController {
     @Operation(summary = "List my posts")
     public List<PostResponse> getAllPosts(Authentication auth) {
         return postService.getAllPosts(userId(auth));
+    }
+
+    @GetMapping("/summaries")
+    public List<PostSummaryResponse> getPostSummaries(Authentication auth) {
+        return postService.getPostSummaries(userId(auth));
     }
 
     @GetMapping("/{id}")

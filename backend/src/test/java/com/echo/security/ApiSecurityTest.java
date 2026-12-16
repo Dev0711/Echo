@@ -1,6 +1,8 @@
 package com.echo.security;
 
 import com.echo.controller.PostController;
+import com.echo.dto.PostSummaryResponse;
+import com.echo.model.Post;
 import com.echo.service.AiService;
 import com.echo.service.PostService;
 import org.junit.jupiter.api.Test;
@@ -20,6 +22,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(PostController.class)
@@ -59,8 +62,23 @@ class ApiSecurityTest {
     }
 
     @Test
+    void postSummariesUseAuthenticatedOwnerAndOmitEditorContent() throws Exception {
+        Post post = Post.builder().id("p1").bodyMarkdown("## Hello [world](https://example.com)")
+                .structuredContent("editor data").build();
+        when(postService.getPostSummaries("user-42")).thenReturn(List.of(PostSummaryResponse.from(post)));
+        String token = jwt.generateToken("user-42", "a@b.c", "A");
+
+        mvc.perform(get("/api/posts/summaries").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].excerpt").value("Hello world"))
+                .andExpect(jsonPath("$[0].wordCount").value(3))
+                .andExpect(jsonPath("$[0].bodyMarkdown").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$[0].structuredContent").doesNotHaveJsonPath());
+    }
+
+    @Test
     void everyPostEndpointRequiresAuth() throws Exception {
-        for (String path : List.of("/api/posts/1", "/api/posts/1/versions", "/api/posts/1/preview", "/api/analytics/summary")) {
+        for (String path : List.of("/api/posts/summaries", "/api/posts/1", "/api/posts/1/versions", "/api/posts/1/preview", "/api/analytics/summary")) {
             mvc.perform(get(path)).andExpect(status().isUnauthorized());
         }
     }

@@ -1,4 +1,4 @@
-import type { Post, PlatformStatus } from '@/types';
+import type { PostSummary, PlatformStatus } from '@/types';
 import type { MarkState } from '@/components/PlatformMark';
 import { timeAgo, formatDateTime } from './dates';
 
@@ -15,19 +15,19 @@ export function gradientFor(id: string): string {
   return `linear-gradient(135deg, ${a}, ${b})`;
 }
 
-export const hasFailedPlatform = (p: Post) => Object.values(p.platforms || {}).some(s => s?.status === 'FAILED');
-export const needsAttention = (p: Post) => p.status === 'FAILED' || (p.status === 'PUBLISHED' && hasFailedPlatform(p));
-export const isDraft = (p: Post) => p.status === 'DRAFT' || p.status === 'READY';
+export const hasFailedPlatform = (p: PostSummary) => Object.values(p.platforms || {}).some(s => s?.status === 'FAILED');
+export const needsAttention = (p: PostSummary) => p.status === 'FAILED' || (p.status === 'PUBLISHED' && hasFailedPlatform(p));
+export const isDraft = (p: PostSummary) => p.status === 'DRAFT' || p.status === 'READY';
 
 /** Platforms this post has been sent to (or is queued for), with a status dot. */
-export function platformStates(p: Post): [string, MarkState][] {
+export function platformStates(p: PostSummary): [string, MarkState][] {
   if (p.status === 'SCHEDULED') return (p.scheduledPlatforms || []).map(id => [id, 'wait']);
   return (Object.entries(p.platforms || {}) as [string, PlatformStatus][])
     .filter(([, s]) => s && s.status !== 'NOT_STARTED')
     .map(([id, s]) => [id, s.status === 'PUBLISHED' || s.status === 'MANUAL_REQUIRED' ? 'ok' : s.status === 'FAILED' ? 'bad' : 'wait']);
 }
 
-export function statusPill(p: Post): { cls: string; label: string } {
+export function statusPill(p: PostSummary): { cls: string; label: string } {
   if (needsAttention(p)) {
     const n = Object.values(p.platforms || {}).filter(s => s?.status === 'FAILED').length;
     return { cls: 'fail', label: p.status === 'FAILED' ? 'Failed' : `${n} failed` };
@@ -37,7 +37,7 @@ export function statusPill(p: Post): { cls: string; label: string } {
   return { cls: 'draft', label: 'Draft' };
 }
 
-export function whenLabel(p: Post): string {
+export function whenLabel(p: PostSummary): string {
   if (p.status === 'SCHEDULED' && p.scheduledAt) return `Scheduled ${formatDateTime(p.scheduledAt)}`;
   if (p.status === 'PUBLISHED') {
     const times = Object.values(p.platforms || {}).map(s => s?.publishedAt).filter(Boolean) as string[];

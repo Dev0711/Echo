@@ -1,21 +1,20 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { Search, Trash2, RotateCw, CalendarX } from 'lucide-react';
-import { excerptOf, wordCountOf } from '@/lib/platforms';
 import { gradientFor, isDraft, needsAttention, platformStates, statusPill, whenLabel } from '@/lib/postDisplay';
 import { PlatformMark } from './PlatformMark';
-import type { Post } from '@/types';
+import type { PostSummary } from '@/types';
 
 type Tab = 'all' | 'drafts' | 'scheduled' | 'published' | 'attention';
 
 interface Props {
-  posts: Post[];
+  posts: PostSummary[];
   isLoading: boolean;
-  onOpen: (post: Post) => void;
+  onOpen: (post: PostSummary) => void;
   onCreate: () => void;
-  onDelete: (post: Post) => void;
-  onRetryFailed: (post: Post) => void;
-  onUnschedule: (post: Post) => void;
+  onDelete: (post: PostSummary) => void;
+  onRetryFailed: (post: PostSummary) => void;
+  onUnschedule: (post: PostSummary) => void;
 }
 
 export function PostsView({ posts, isLoading, onOpen, onCreate, onDelete, onRetryFailed, onUnschedule }: Props) {
@@ -109,8 +108,8 @@ export function PostsView({ posts, isLoading, onOpen, onCreate, onDelete, onRetr
                     </div>
                     <div className="row-body">
                       <p className={`row-title${post.title ? '' : ' untitled'}`}>{post.title || 'Untitled'}</p>
-                      <p className="row-ex">{excerptOf(post.bodyMarkdown) || <span className="muted">No text yet</span>}</p>
-                      <div className="row-meta"><span className={`pill ${pill.cls}`}>{pill.label}</span><span>{whenLabel(post)}</span><span>·</span><span>{wordCountOf(post.bodyMarkdown).toLocaleString()} words</span></div>
+                      <p className="row-ex">{post.excerpt || <span className="muted">No text yet</span>}</p>
+                      <div className="row-meta"><span className={`pill ${pill.cls}`}>{pill.label}</span><span>{whenLabel(post)}</span><span>·</span><span>{post.wordCount.toLocaleString()} words</span></div>
                     </div>
                     {states.length > 0 && <div className="plats">{states.map(([id, st]) => <PlatformMark key={id} id={id} state={st} />)}</div>}
                     <div className="row-acts" onClick={e => e.stopPropagation()}>
