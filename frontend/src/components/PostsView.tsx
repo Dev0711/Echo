@@ -25,7 +25,7 @@ export function PostsView({ posts, isLoading, onOpen, onCreate, onDelete, onRetr
     all: posts.length,
     drafts: posts.filter(isDraft).length,
     scheduled: posts.filter(p => p.status === 'SCHEDULED').length,
-    published: posts.filter(p => p.status === 'PUBLISHED').length,
+    published: posts.filter(p => ['PUBLISHED', 'PARTIALLY_PUBLISHED'].includes(p.status)).length,
     attention: posts.filter(needsAttention).length,
   }), [posts]);
 
@@ -34,7 +34,7 @@ export function PostsView({ posts, isLoading, onOpen, onCreate, onDelete, onRetr
     return posts.filter(p => {
       if (tab === 'drafts' && !isDraft(p)) return false;
       if (tab === 'scheduled' && p.status !== 'SCHEDULED') return false;
-      if (tab === 'published' && p.status !== 'PUBLISHED') return false;
+      if (tab === 'published' && !['PUBLISHED', 'PARTIALLY_PUBLISHED'].includes(p.status)) return false;
       if (tab === 'attention' && !needsAttention(p)) return false;
       if (!q) return true;
       return (p.title || '').toLowerCase().includes(q) || (p.tags || []).some(t => t.toLowerCase().includes(q));

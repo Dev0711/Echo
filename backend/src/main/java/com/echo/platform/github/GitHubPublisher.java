@@ -96,7 +96,7 @@ public class GitHubPublisher implements PlatformPublisher {
             if (existing.statusCode() == 200) {
                 sha = mapper.readTree(existing.body()).path("sha").asText(null);
             } else if (existing.statusCode() != 404) {
-                return fail(errorFor(existing, repo, branch));
+                return PublishResult.httpFailure(existing.statusCode(), errorFor(existing, repo, branch));
             }
 
             ObjectNode body = mapper.createObjectNode();
@@ -109,7 +109,7 @@ public class GitHubPublisher implements PlatformPublisher {
                     .header("Content-Type", "application/json")
                     .PUT(HttpRequest.BodyPublishers.ofString(body.toString())), token);
             if (put.statusCode() != 200 && put.statusCode() != 201) {
-                return fail(errorFor(put, repo, branch));
+                return PublishResult.httpFailure(put.statusCode(), errorFor(put, repo, branch));
             }
             String url = plan.url();
             if (url == null) {

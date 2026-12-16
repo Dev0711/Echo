@@ -1,8 +1,10 @@
 // Add credential types to the existing types file
-export type PostStatus = 'DRAFT' | 'READY' | 'PUBLISHED' | 'SCHEDULED' | 'FAILED';
+export type PostStatus = 'DRAFT' | 'READY' | 'QUEUED' | 'PUBLISHING' | 'PARTIALLY_PUBLISHED' | 'PUBLISHED' | 'SCHEDULED' | 'FAILED';
 
 export type PlatformPublishStatus =
   | 'NOT_STARTED'
+  | 'QUEUED'
+  | 'RETRYING'
   | 'PENDING'
   | 'PUBLISHED'
   | 'FAILED'
@@ -15,6 +17,8 @@ export interface PlatformStatus {
   publishedAt?: string | null;
   error?: string | null;
   threadIds?: string[];
+  attempts?: number;
+  nextAttemptAt?: string;
 }
 
 export interface Post {

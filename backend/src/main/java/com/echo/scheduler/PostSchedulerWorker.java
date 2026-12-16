@@ -24,7 +24,12 @@ public class PostSchedulerWorker {
         this.postService = postService;
     }
 
-    @Scheduled(cron = "0 * * * * *")
+    @Scheduled(fixedDelay = 1000)
+    public void drainDeliveries() {
+        postService.deliverNext();
+    }
+
+    @Scheduled(fixedDelay = 60000)
     public void publishScheduledPosts() {
         LocalDateTime now = LocalDateTime.now();
         List<Post> scheduledPosts = postRepository.findByStatusAndScheduledAtLessThanEqual("SCHEDULED", now);

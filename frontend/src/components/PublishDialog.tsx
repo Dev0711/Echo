@@ -51,7 +51,7 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
   const [summary, setSummary] = useState('');
   const [aiBusy, setAiBusy] = useState<'titles' | 'summary' | null>(null);
   const originalTitle = useRef('');
-  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
 
   const statusOf = (id: string): PlatformStatus | undefined => post?.platforms?.[id];
 
@@ -61,7 +61,10 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
     originalTitle.current = post.title;
     setManual(loadManual()); setExpanded(null);
     setSelected(new Set(AUTO_PLATFORMS.filter(p => connected[p.id] && post.platforms?.[p.id]?.status !== 'PUBLISHED').map(p => p.id)));
-    return () => { if (pollRef.current) clearTimeout(pollRef.current); };
+    if (post.status === 'QUEUED' || post.status === 'PUBLISHING') {
+      setTargets(AUTO_PLATFORMS.map(p => p.id).filter(id => post.platforms[id] && post.platforms[id].status !== 'NOT_STARTED'));
+      setPhase('result');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, post?.id]);
 
@@ -89,16 +92,6 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
   const chosen = [...selected];
   const toggle = (id: string) => setSelected(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
-  const poll = (attempt = 0) => {
-    pollRef.current = setTimeout(async () => {
-      try {
-        const { data } = await postsApi.getById(post.id);
-        onPostUpdated(data);
-        if (Object.values(data.platforms || {}).some(s => s?.status === 'PENDING') && attempt < 40) poll(attempt + 1);
-      } catch { /* keep the last known state */ }
-    }, 1800);
-  };
-
   const submit = async (platforms: string[], isRetry = false) => {
     setSubmitting(true);
     try {
@@ -106,11 +99,17 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
       const scheduling = !isRetry && schedule && !!when;
       // UTC without a zone suffix: the server stores UTC wall-clock times.
       await postsApi.publish(post.id, { platforms, ...(scheduling ? { scheduledAt: new Date(when).toISOString().slice(0, 19) } : {}) });
-      const { data } = await postsApi.getById(post.id);
-      onPostUpdated(data);
-      if (!isRetry) { setTargets(platforms); setScheduledFor(scheduling ? data.scheduledAt ?? null : null); }
+      const scheduledAt = scheduling ? new Date(when).toISOString().slice(0, 19) : undefined;
+      const states = { ...post.platforms };
+      if (!scheduling) {
+        for (const id of platforms) {
+          if (states[id]?.status !== 'PUBLISHED') states[id] = { status: 'QUEUED' };
+        }
+      }
+      onPostUpdated({ ...post, status: scheduling ? 'SCHEDULED' : 'QUEUED', platforms: states,
+        scheduledAt, scheduledPlatforms: scheduling ? platforms : undefined });
+      if (!isRetry) { setTargets(platforms); setScheduledFor(scheduledAt ?? null); }
       setPhase('result');
-      if (!scheduling) poll();
     } catch (e) {
       toast.error(errorMessage(e, 'Publishing failed. Please try again.'));
     } finally { setSubmitting(false); }
@@ -163,7 +162,7 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
                         <PlatformMark id={p.id} />
                         <div style={{ minWidth: 0 }}>
                           <b>{p.name}</b>
-                          <small>{done ? 'Already published' : !isConnected ? 'No key yet'
+                          <small>{st?.status === 'FAILED' ? st.error : done ? 'Already published' : !isConnected ? 'No key yet'
                             : p.id === 'github' ? <>Your original · commits to {blogWhere || 'your repo'}</>
                             : <>Connected{p.badge ? <> · <span className="pill pro">Pro plan</span></> : null}{post.canonicalUrl || selected.has('github') ? ' · links back to your original' : ''}</>}</small>
                         </div>
@@ -259,7 +258,7 @@ export function PublishDialog({ open, onOpenChange, post, connected, onPostUpdat
               </div>
             </>
           ) : (
-            <Result post={post} targets={targets} manual={manualChosen} markdown={markdown} onPostUpdated={onPostUpdated} scheduledFor={scheduledFor} summary={summary} submitting={submitting}
+            <Result post={post} targets={targets} manual={manualChosen} markdown={markdown} onPostUpdated={onPostUpdated} scheduledFor={post.status === 'SCHEDULED' ? scheduledFor : null} summary={summary} submitting={submitting}
               onRetry={id => submit([id], true)} onDone={() => onOpenChange(false)} />
           )}
         </D.Content>
@@ -287,9 +286,9 @@ function Result({ post, targets, manual, markdown, onPostUpdated, scheduledFor, 
   ];
 
   const handOnly = targets.length === 0;
-  const heading = handOnly ? 'Finish by hand' : scheduledFor ? 'Scheduled' : pending > 0 ? 'Publishing…' : live.length === 0 ? 'Publishing failed' : 'Your post is live';
+  const heading = handOnly ? 'Finish by hand' : scheduledFor ? 'Scheduled' : pending > 0 ? 'Publishing…' : live.length === 0 ? 'Publishing failed' : failed.length ? 'Partially published' : 'Your post is live';
   const sub = handOnly ? (link ? 'Your post is already live, so Medium can import it from its link.' : 'Copy the post and paste it into each site.') : scheduledFor ? `Echo will publish it ${formatDateTime(scheduledFor)}. You can cancel from Posts or the Calendar.`
-    : pending > 0 ? `Sending to ${targets.length} platform${targets.length === 1 ? '' : 's'}. This usually takes a few seconds.`
+    : pending > 0 ? `Sending to ${targets.length} platform${targets.length === 1 ? '' : 's'}. You can close this window and track delivery in Posts.`
     : failed.length ? `${live.length} of ${targets.length} platforms published. ${failed.length === 1 ? 'One needs' : `${failed.length} need`} a retry.`
     : `Published to ${live.length} platform${live.length === 1 ? '' : 's'}.`;
 
@@ -310,12 +309,14 @@ function Result({ post, targets, manual, markdown, onPostUpdated, scheduledFor, 
                 {scheduledFor ? <small>Queued</small>
                   : s?.status === 'PUBLISHED' ? <small>{s.url?.replace(/^https?:\/\//, '') || 'Published'}</small>
                   : s?.status === 'FAILED' ? <small className="err">{s.error || 'The platform rejected the post.'}</small>
-                  : <small>Publishing…</small>}
+                  : s?.status === 'RETRYING' ? <small>Attempt {s.attempts} failed. Retry {formatDateTime(s.nextAttemptAt!)} · {s.error}</small>
+                  : s?.status === 'QUEUED' ? <small>Queued</small>
+                  : <small>Publishing · attempt {s?.attempts || 1}</small>}
               </div>
               <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 {s?.status === 'PUBLISHED' && !scheduledFor && <><span className="st" style={{ color: 'var(--ok)' }}><Check size={14} />Live</span>
                   {s.url && <a className="btn ghost sm" href={s.url} target="_blank" rel="noopener noreferrer" aria-label={`Open on ${name}`}><ExternalLink size={14} /></a>}</>}
-                {s?.status === 'FAILED' && !scheduledFor && <button className="btn sm" onClick={() => onRetry(id)} disabled={submitting}><RotateCw size={13} />Retry</button>}
+                {s?.status === 'FAILED' && !scheduledFor && <button className="btn sm" onClick={() => onRetry(id)} disabled={submitting || pending > 0}><RotateCw size={13} />Retry</button>}
                 {(!s || s.status === 'PENDING') && !scheduledFor && <Loader2 size={15} className="animate-spin" style={{ color: 'var(--fg-3)' }} />}
               </span>
             </div>

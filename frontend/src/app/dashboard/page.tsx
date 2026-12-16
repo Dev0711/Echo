@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { auth } from '@/lib/auth';
+import { parseServerDate } from '@/lib/dates';
+import { statusPill } from '@/lib/postDisplay';
 import { usePostStore } from '@/lib/store';
 import { postsApi, credentialsApi, errorMessage } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
@@ -89,6 +91,37 @@ export default function DashboardPage() {
     return () => request.abort();
   }, [currentId, setCurrentPost]);
 
+  // Poll only delivery metadata so a background response cannot replace editor content.
+  const tracking = useMemo(() => {
+    const active = new Map<string, Pick<PostSummary, 'id' | 'status' | 'scheduledAt'>>(posts.map(p => [p.id, p]));
+    if (current) active.set(current.id, current);
+    return JSON.stringify([...active.values()]
+      .filter(p => ['QUEUED', 'PUBLISHING', 'SCHEDULED'].includes(p.status))
+      .map(p => [p.id, p.status, p.scheduledAt]));
+  }, [posts, current]);
+
+  useEffect(() => {
+    const entries: [string, string, string | null][] = JSON.parse(tracking);
+    if (!entries.length) return;
+    const controller = new AbortController();
+    const interval = entries.some(([, status]) => status !== 'SCHEDULED') ? 3000 : 30000;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      await Promise.allSettled(entries.map(async ([id, status, scheduledAt]) => {
+        if (status === 'SCHEDULED' && (parseServerDate(scheduledAt)?.getTime() ?? 0) > Date.now()) return;
+        const { data } = await postsApi.delivery(id, controller.signal);
+        if (controller.signal.aborted) return;
+        const editor = usePostStore.getState().currentPost;
+        const { canonicalUrl, ...delivery } = data;
+        if (editor?.id === id && !editor.canonicalUrl && canonicalUrl) updatePost(id, data);
+        else updatePost(id, delivery);
+      }));
+      if (!controller.signal.aborted) timer = setTimeout(refresh, interval);
+    };
+    timer = setTimeout(refresh, interval);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [tracking, updatePost]);
+
   // ── Actions ─────────────────────────────────────────────────────────────
   const openPost = useCallback((p: PostSummary) => go(`#edit/${p.id}`), []);
 
@@ -145,12 +178,17 @@ export default function DashboardPage() {
   const retryFailed = useCallback(async (p: PostSummary) => {
     const failed = Object.entries(p.platforms || {}).filter(([, s]) => s?.status === 'FAILED').map(([id]) => id);
     if (!failed.length) return;
+    const uncertain = failed.filter(id => p.platforms[id].error?.includes('Check the '));
+    if (uncertain.length && !window.confirm(
+      'Delivery was interrupted. Check ' + uncertain.map(id => platformMeta(id).name).join(', ') +
+      ' for an existing article first. Retry publishing now?'
+    )) return;
     try {
       await postsApi.publish(p.id, { platforms: failed });
       toast.info(`Retrying ${failed.map(id => platformMeta(id).name).join(' and ')}…`);
-      setTimeout(loadPosts, 2500); setTimeout(loadPosts, 7000);
+      updatePost(p.id, { status: "QUEUED" });
     } catch (e) { toast.error(errorMessage(e, 'Retry failed.')); }
-  }, [loadPosts]);
+  }, [updatePost]);
 
   const flushEditor = useCallback(async () => { await editorRef.current?.flush(); }, []);
   const backFromEditor = useCallback(async () => {
@@ -188,12 +226,11 @@ export default function DashboardPage() {
   }, [newPost, paletteOpen, showPublish]);
 
   const commands = useMemo<Command[]>(() => {
-    const status = (p: PostSummary) => (p.status === 'PUBLISHED' ? 'Published' : p.status === 'SCHEDULED' ? 'Scheduled' : p.status === 'FAILED' ? 'Failed' : 'Draft');
     return [
       { id: 'new', group: 'Actions', label: 'New post', hint: 'N', icon: <Pencil size={16} />, run: () => { void newPost(); } },
       { id: 'theme', group: 'Actions', label: `Switch to ${currentTheme() === 'dark' ? 'light' : 'dark'} mode`, icon: <Moon size={16} />, run: () => setTheme(currentTheme() === 'dark' ? 'light' : 'dark') },
       ...(current ? [{ id: 'publish', group: 'Actions', label: `Publish “${current.title || 'Untitled'}”`, icon: <Send size={16} />, run: () => { void openPublish(); } }] : []),
-      ...posts.map(p => ({ id: `post-${p.id}`, group: 'Posts', label: p.title || 'Untitled', hint: status(p), icon: <FileText size={16} />, run: () => openPost(p) })),
+      ...posts.map(p => ({ id: `post-${p.id}`, group: 'Posts', label: p.title || 'Untitled', hint: statusPill(p).label, icon: <FileText size={16} />, run: () => openPost(p) })),
       ...(['posts', 'calendar', 'analytics', 'connections'] as NavView[]).map(v => ({
         id: `go-${v}`, group: 'Go to', label: v[0].toUpperCase() + v.slice(1), icon: <ArrowRight size={16} />, run: () => go(`#${v}`),
       })),

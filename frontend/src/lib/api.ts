@@ -51,6 +51,8 @@ api.interceptors.response.use(
 
 export const postsApi = {
   getAll: () => api.get<Post[]>('/posts'),
+  delivery: (id: string, signal: AbortSignal) =>
+    api.get<Pick<Post, 'status' | 'platforms' | 'scheduledAt' | 'scheduledPlatforms' | 'canonicalUrl'>>(`/posts/${id}/delivery`, { signal }),
   getSummaries: () => api.get<PostSummary[]>('/posts/summaries'),
   getById: (id: string, signal?: AbortSignal) => api.get<Post>(`/posts/${id}`, { signal }),
   create: (data: Partial<PostCreateRequest>) => api.post<Post>('/posts', data),

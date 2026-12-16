@@ -1,6 +1,7 @@
 package com.echo.controller;
 
 import com.echo.dto.AiAssistRequest;
+import com.echo.dto.DeliveryResponse;
 import com.echo.dto.AiAssistResponse;
 import com.echo.dto.PostAutosaveRequest;
 import com.echo.dto.PostCreateRequest;
@@ -49,6 +50,11 @@ public class PostController {
     @GetMapping("/summaries")
     public List<PostSummaryResponse> getPostSummaries(Authentication auth) {
         return postService.getPostSummaries(userId(auth));
+    }
+
+    @GetMapping("/{id}/delivery")
+    public DeliveryResponse delivery(@PathVariable String id, Authentication auth) {
+        return postService.delivery(userId(auth), id);
     }
 
     @GetMapping("/{id}")

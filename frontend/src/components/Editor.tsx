@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback, forwardRef, useImperativeHandle, useLayoutEffect } from 'react';
 import dynamic from 'next/dynamic';
 import type { BlockEditorHandle, AiToolbarAction } from './BlockEditor';
+import { statusPill } from '@/lib/postDisplay';
 import { usePostStore } from '@/lib/store';
 import { postsApi, errorMessage } from '@/lib/api';
 import { toast } from '@/lib/toast';
@@ -33,9 +34,6 @@ export interface EditorHandle {
 
 /** Everything besides body/title that autosave persists; used to detect changes. */
 const metaKeyOf = (p: Post) => JSON.stringify([p.tags || [], p.coverImageUrl || '', p.metaDescription || '', p.canonicalUrl || '', p.seoImageUrl || '', p.platformOverrides || {}]);
-const statusLabel = (p: Post) => (p.status === 'PUBLISHED' ? 'Published' : p.status === 'SCHEDULED' ? 'Scheduled' : p.status === 'FAILED' ? 'Failed' : 'Draft');
-const statusCls = (p: Post) => (p.status === 'PUBLISHED' ? 'pub' : p.status === 'SCHEDULED' ? 'sched' : p.status === 'FAILED' ? 'fail' : 'draft');
-
 export const Editor = forwardRef<EditorHandle, EditorProps>(function Editor({ post, onBack, onPreview, onPublish, onOpenHistory }, ref) {
   const [markdown, setMarkdown] = useState(post.bodyMarkdown || '');
   const [structuredContent, setStructuredContent] = useState(post.structuredContent || '');
@@ -142,7 +140,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(function Editor({ po
     <>
       <div className="ed-top">
         <button className="btn ghost sm" onClick={onBack} aria-label="Back to posts"><ChevronLeft size={15} /><span className="hide-sm">Posts</span></button>
-        <span className={`pill ${statusCls(post)}`}>{statusLabel(post)}</span>
+        <span className={`pill ${statusPill(post).cls}`}>{statusPill(post).label}</span>
         <span className={`save ${saveState.cls}`} role="status" title={saveState.text}><span className="dot" />{saveState.text}</span>
         <span className="spacer" />
         <button className="btn ghost sm hide-sm" onClick={onOpenHistory}><Clock size={15} />History</button>

@@ -73,10 +73,12 @@ public class HashnodePublisher implements PlatformPublisher {
                 return failure("Hashnode API returned no post");
             }
             return new PublishResult(true, textOrNull(post.get("id")), textOrNull(post.get("url")), null, null, 0);
+        } catch (TransientApiException e) {
+            return PublishResult.httpFailure(e.status, e.getMessage());
         } catch (HashnodeApiException e) {
             return failure(e.getMessage());
         } catch (Exception e) {
-            return failure("Hashnode publish failed: " + e.getMessage());
+            return PublishResult.transportFailure(e);
         }
     }
 
@@ -126,6 +128,15 @@ public class HashnodePublisher implements PlatformPublisher {
         return id;
     }
 
+    private static class TransientApiException extends RuntimeException {
+        final int status;
+
+        TransientApiException(int status, String message) {
+            super(message);
+            this.status = status;
+        }
+    }
+
     /** Sends a GraphQL request. A non-empty {@code errors} array is a failure even when the status is 200. */
     private JsonNode graphql(String query, ObjectNode variables, String token) {
         ObjectNode request = objectMapper.createObjectNode();
@@ -140,6 +151,9 @@ public class HashnodePublisher implements PlatformPublisher {
                 .map(b -> new HttpResponse(r.statusCode().value(), b)))
             .block(Duration.ofSeconds(30));
 
+        if (response != null && (response.status() == 429 || response.status() == 408 || response.status() >= 500)) {
+            throw new TransientApiException(response.status(), "Hashnode API error (" + response.status() + "): " + shorten(response.body()));
+        }
         if (response == null) {
             throw new HashnodeApiException("Hashnode API returned no response");
         }

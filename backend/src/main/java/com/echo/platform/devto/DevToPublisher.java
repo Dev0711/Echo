@@ -63,7 +63,7 @@ public class DevToPublisher implements PlatformPublisher {
                 return failure("Dev.to API returned no response");
             }
             if (response.status() < 200 || response.status() >= 300) {
-                return failure("Dev.to API error (" + response.status() + "): " + errorText(response.body()));
+                return PublishResult.httpFailure(response.status(), "Dev.to API error (" + response.status() + "): " + errorText(response.body()));
             }
 
             // Dev.to returns the created article at the top level: {"id": 123, "url": "https://dev.to/...", ...}
@@ -72,7 +72,7 @@ public class DevToPublisher implements PlatformPublisher {
             String url = textOrNull(json.get("url"));
             return new PublishResult(true, platformId, url, null, null, 0);
         } catch (Exception e) {
-            return failure("Dev.to publish failed: " + e.getMessage());
+            return PublishResult.transportFailure(e);
         }
     }
 

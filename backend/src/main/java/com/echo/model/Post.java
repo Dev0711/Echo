@@ -18,6 +18,7 @@ import java.util.Set;
  * {@code EchoBackendApplication}).
  */
 @Builder(toBuilder = true)
+@CompoundIndex(name = "delivery_due_idx", def = "{'delivery.due': 1}", sparse = true)
 @Document(collection = "posts")
 @CompoundIndex(name = "user_updatedAt_idx", def = "{'userId': 1, 'updatedAt': -1}")
 @CompoundIndex(name = "status_scheduledAt_idx", def = "{'status': 1, 'scheduledAt': 1}")
@@ -40,6 +41,7 @@ public record Post(
         Map<String, String> platformOverrides,
         String metaDescription,
         String canonicalUrl,
-        String seoImageUrl
+        String seoImageUrl,
+        Delivery delivery
 ) {
 }

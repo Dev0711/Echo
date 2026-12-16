@@ -23,10 +23,14 @@ public class PlatformStatusResponse {
     private LocalDateTime publishedAt;
     private String error;
     private List<String> threadIds;
+    private Integer attempts;
+    private LocalDateTime nextAttemptAt;
     
     public static PlatformStatusResponse from(PlatformStatus status) {
         return PlatformStatusResponse.builder()
                 .status(status.status())
+                .attempts(status.attempts())
+                .nextAttemptAt(status.nextAttemptAt())
                 .url(status.url())
                 .platformId(status.platformId())
                 .publishedAt(status.publishedAt())

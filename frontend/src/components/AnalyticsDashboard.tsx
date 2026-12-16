@@ -12,7 +12,7 @@ export function AnalyticsDashboard() {
   const { posts } = usePostStore();
 
   const s = useMemo(() => {
-    const published = posts.filter(p => p.status === 'PUBLISHED').length;
+    const published = posts.filter(p => ['PUBLISHED', 'PARTIALLY_PUBLISHED'].includes(p.status)).length;
     const scheduled = posts.filter(p => p.status === 'SCHEDULED').length;
     const drafts = posts.filter(p => p.status === 'DRAFT' || p.status === 'READY').length;
     const perPlatform: Record<string, number> = {};

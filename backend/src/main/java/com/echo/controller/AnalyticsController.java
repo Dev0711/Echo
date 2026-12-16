@@ -49,7 +49,7 @@ public class AnalyticsController {
             String status = post.status() != null ? post.status().toUpperCase() : "DRAFT";
             if ("DRAFT".equals(status)) {
                 draftPosts++;
-            } else if ("PUBLISHED".equals(status)) {
+            } else if ("PUBLISHED".equals(status) || "PARTIALLY_PUBLISHED".equals(status)) {
                 publishedPosts++;
             } else if ("SCHEDULED".equals(status)) {
                 scheduledPosts++;

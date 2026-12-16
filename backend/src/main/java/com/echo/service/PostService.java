@@ -1,5 +1,14 @@
 package com.echo.service;
 
+import com.echo.dto.PlatformCredentialsDto;
+import com.echo.dto.DeliveryResponse;
+import com.echo.dto.PlatformStatusResponse;
+import com.echo.model.Delivery;
+import com.echo.platform.common.PublishResult;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.domain.Sort;
+import java.util.UUID;
+import java.util.function.UnaryOperator;
 import com.echo.dto.PostAutosaveRequest;
 import com.echo.dto.PostCreateRequest;
 import com.echo.dto.PostResponse;
@@ -87,6 +96,15 @@ public class PostService {
         return postRepository.findForSummaryByUserId(userId).stream().map(PostSummaryResponse::from).toList();
     }
 
+    public DeliveryResponse delivery(String userId, String id) {
+        Query query = Query.query(Criteria.where("_id").is(id).and("userId").is(userId));
+        query.fields().include("status", "platforms", "scheduledAt", "scheduledPlatforms", "canonicalUrl");
+        Post post = mongoTemplate.findOne(query, Post.class);
+        if (post == null) throw new ResourceNotFoundException("Post", id);
+        return new DeliveryResponse(post.status(), PlatformStatusResponse.fromMap(post.platforms()),
+                post.scheduledAt(), post.scheduledPlatforms(), post.canonicalUrl());
+    }
+
     public PostResponse getPost(String userId, String id) {
         return PostResponse.from(owned(userId, id));
     }
@@ -148,7 +166,10 @@ public class PostService {
 
     public void deletePost(String userId, String id) {
         Post post = owned(userId, id);
-        postRepository.deleteById(post.id());
+        Query idle = Query.query(Criteria.where("_id").is(post.id()).and("userId").is(userId).and("delivery").is(null));
+        if (mongoTemplate.remove(idle, Post.class).getDeletedCount() == 0) {
+            throw new IllegalArgumentException("Wait for publishing to finish before deleting this post.");
+        }
         versionService.deleteAllFor(post.id());
     }
 
@@ -223,40 +244,37 @@ public class PostService {
             Update update = new Update().set("status", "SCHEDULED").set("scheduledAt", request.scheduledAt())
                     .set("scheduledPlatforms", targets).set("updatedAt", now);
             if (request.platformOverrides() != null) update.set("platformOverrides", request.platformOverrides());
-            mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(postId)), update, Post.class);
+            if (mongoTemplate.updateFirst(unchanged(post), update, Post.class).getMatchedCount() == 0) {
+                throw new IllegalArgumentException("Post changed or already publishing. Refresh and try again.");
+            }
             versionService.checkpoint(post, Reason.SCHEDULE, "Scheduled");
             return;
         }
 
-        versionService.checkpoint(post, Reason.PUBLISH, "Published");
-        Update update = new Update().set("status", "PUBLISHED").unset("scheduledAt").unset("scheduledPlatforms")
-                .set("updatedAt", now);
-        if (request.platformOverrides() != null) update.set("platformOverrides", request.platformOverrides());
-        mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(postId)), update, Post.class);
+        enqueue(post, targets, request.platformOverrides(), request.credentials(), false);
+    }
 
-        Post fresh = owned(userId, postId);
-        dispatch(fresh, targets, request.credentials());
+    private Query unchanged(Post post) {
+        return Query.query(Criteria.where("_id").is(post.id()).and("delivery").is(null)
+                .and("status").is(post.status()).and("updatedAt").is(post.updatedAt())
+                .and("scheduledAt").is(post.scheduledAt()));
     }
 
     /** Cancels a scheduled post and returns it to drafts. */
     public PostResponse unschedule(String userId, String postId) {
         Post post = owned(userId, postId);
         if (!"SCHEDULED".equals(post.status())) return PostResponse.from(post);
-        mongoTemplate.updateFirst(
-                Query.query(Criteria.where("_id").is(postId).and("status").is("SCHEDULED")),
-                new Update().set("status", "DRAFT").unset("scheduledAt").unset("scheduledPlatforms")
+        Map<String, PlatformStatus> states = post.platforms() == null ? Map.of() : post.platforms();
+        boolean attempted = states.values().stream().anyMatch(s -> s != null &&
+                (s.status() == PlatformPublishStatus.PUBLISHED || s.status() == PlatformPublishStatus.FAILED));
+        mongoTemplate.updateFirst(unchanged(post),
+                new Update().set("status", attempted ? outcome(states) : "DRAFT").unset("scheduledAt").unset("scheduledPlatforms")
                         .set("updatedAt", LocalDateTime.now()), Post.class);
         return PostResponse.from(owned(userId, postId));
     }
 
     /** Invoked by the scheduler. Atomically claims the post first so two instances cannot both publish it. */
     public void publishScheduled(Post post) {
-        long claimed = mongoTemplate.updateFirst(
-                Query.query(Criteria.where("_id").is(post.id()).and("status").is("SCHEDULED")),
-                new Update().set("status", "PUBLISHED").set("updatedAt", LocalDateTime.now()),
-                Post.class).getModifiedCount();
-        if (claimed == 0) return; // someone else got it, or it was unscheduled meanwhile
-
         Set<String> targets = post.scheduledPlatforms();
         if (targets == null || targets.isEmpty()) {
             // Legacy scheduled posts (before platforms were stored): only publish to connected platforms.
@@ -265,49 +283,142 @@ public class PostService {
                             .map(c -> c.connected()).orElse(false))
                     .collect(Collectors.toSet());
         }
-        versionService.checkpoint(post, Reason.PUBLISH, "Published (scheduled)");
-        dispatch(post, targets, null);
+        enqueue(post, targets, null, null, true);
     }
 
-    private void dispatch(Post post, Set<String> targets, Map<String, com.echo.dto.PlatformCredentialsDto> overrides) {
-        // The writer's own blog goes first (synchronously): when it succeeds and the post has no
-        // canonical URL yet, the other platforms point back to it as the original.
-        String canonical = post.canonicalUrl() == null || post.canonicalUrl().isBlank() ? null : post.canonicalUrl();
-        if (targets.contains(BLOG_KEY) && shouldDispatch(post, BLOG_KEY)) {
-            publishService.markPending(post.id(), BLOG_KEY);
-            String url = publishService.publishNow(post.id(), BLOG_KEY, parsed(post, bodyFor(post, BLOG_KEY), canonical),
-                    resolveCredentials(post.userId(), BLOG_KEY, overrides));
-            if (canonical == null && url != null && !url.isBlank()) {
-                canonical = url;
-                mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(post.id())),
-                        new Update().set("canonicalUrl", url), Post.class);
+    private static Map<String, PlatformCredentialsDto> transform(Map<String, PlatformCredentialsDto> input,
+                                                                  UnaryOperator<String> operation) {
+        if (input == null) return null;
+        Map<String, PlatformCredentialsDto> transformed = new LinkedHashMap<>();
+        input.forEach((key, c) -> transformed.put(key, new PlatformCredentialsDto(operation.apply(c.apiKey()),
+                operation.apply(c.accessToken()), operation.apply(c.refreshToken()),
+                operation.apply(c.clientId()), operation.apply(c.clientSecret()))));
+        return transformed;
+    }
+
+    private void enqueue(Post post, Set<String> targets, Map<String, String> overrides,
+                         Map<String, PlatformCredentialsDto> credentials, boolean scheduled) {
+        if (post.delivery() != null) throw new IllegalArgumentException("Publishing is already in progress.");
+        List<String> remaining = targets.stream().filter(key -> {
+            PlatformStatus state = post.platforms() == null ? null : post.platforms().get(key);
+            return state == null || state.status() != PlatformPublishStatus.PUBLISHED;
+        }).sorted(java.util.Comparator.comparing(key -> !"github".equals(key))).toList();
+        if (remaining.isEmpty() && !scheduled) return;
+
+        LocalDateTime now = LocalDateTime.now();
+        Update update = new Update().unset("scheduledAt").unset("scheduledPlatforms").set("updatedAt", now);
+        if (overrides != null) update.set("platformOverrides", overrides);
+        Map<String, PlatformStatus> states = new LinkedHashMap<>();
+        if (post.platforms() != null) states.putAll(post.platforms());
+        for (String key : remaining) {
+            states.put(key, new PlatformStatus(PlatformPublishStatus.QUEUED, null, null, null, null, null));
+        }
+        update.set("platforms", states);
+        if (remaining.isEmpty()) {
+            update.set("status", outcome(states));
+        } else {
+            Delivery batch = new Delivery(remaining, now, null, post.title(), post.bodyMarkdown(), post.tags(),
+                    post.coverImageUrl(), post.canonicalUrl(), post.metaDescription(),
+                    overrides == null ? post.platformOverrides() : overrides, transform(credentials, encryptionService::encrypt));
+            update.set("delivery", batch).set("status", "QUEUED");
+        }
+        if (mongoTemplate.updateFirst(unchanged(post), update, Post.class).getMatchedCount() == 0) {
+            if (scheduled) return;
+            throw new IllegalArgumentException("Post changed. Refresh before publishing.");
+        }
+        try {
+            versionService.checkpoint(post, Reason.PUBLISH, "Queued for publication");
+        } catch (RuntimeException e) {
+            log.warn("Could not checkpoint queued post {}", post.id(), e);
+        }
+    }
+
+    static String outcome(Map<String, PlatformStatus> states) {
+        boolean live = states.values().stream().anyMatch(s -> s != null && s.status() == PlatformPublishStatus.PUBLISHED);
+        boolean failed = states.values().stream().anyMatch(s -> s != null && s.status() == PlatformPublishStatus.FAILED);
+        if (!live) return "FAILED";
+        return failed ? "PARTIALLY_PUBLISHED" : "PUBLISHED";
+    }
+
+    /** The due date doubles as a lease deadline. Only the lease holder can commit a result. */
+    public boolean deliverNext() {
+        LocalDateTime now = LocalDateTime.now();
+        String lease = UUID.randomUUID().toString();
+        Query due = Query.query(Criteria.where("delivery.due").lte(now))
+                .with(Sort.by("delivery.due"));
+        Post post = mongoTemplate.findAndModify(due, new Update().set("delivery.lease", lease)
+                .set("delivery.due", now.plusMinutes(3)).set("status", "PUBLISHING"),
+                FindAndModifyOptions.options().returnNew(true), Post.class);
+        if (post == null) return false;
+
+        Delivery batch = post.delivery();
+        String key = batch.remaining().getFirst();
+        Query owner = Query.query(Criteria.where("_id").is(post.id()).and("delivery.lease").is(lease));
+        PlatformStatus previous = post.platforms().get(key);
+        int attempts = previous.attempts() == null ? 0 : previous.attempts();
+        PublishResult result;
+        if (previous.status() == PlatformPublishStatus.PENDING) {
+            // A crash between remote acceptance and our write leaves the outcome unknown.
+            result = new PublishResult(false, null, null, null,
+                    "Delivery interrupted. Check the platform before retrying.", 0);
+        } else {
+            attempts++;
+            PlatformStatus sending = new PlatformStatus(PlatformPublishStatus.PENDING, null, null, null,
+                    null, null, attempts, null);
+            if (mongoTemplate.updateFirst(owner, new Update().set("platforms." + key, sending), Post.class)
+                    .getMatchedCount() == 0) return true;
+            result = send(post, batch, key);
+        }
+        finish(post, owner, key, attempts, result);
+        return true;
+    }
+
+    private PublishResult send(Post post, Delivery batch, String key) {
+        try {
+            String body = batch.overrides() == null ? batch.markdown() : batch.overrides().getOrDefault(key, batch.markdown());
+            ParsedPost parsed = new ParsedPost(batch.title(), markdownParser.parse(body == null ? "" : body),
+                    batch.tags(), batch.coverImageUrl(), batch.canonicalUrl(), batch.metaDescription());
+            PlatformCredentials credentials = resolveCredentials(post.userId(), key,
+                    transform(batch.encryptedCredentials(), encryptionService::decrypt));
+            return publishService.deliver(key, parsed, credentials);
+        } catch (Exception e) {
+            log.warn("Delivery to {} for post {} failed ({})", key, post.id(), e.getClass().getSimpleName());
+            return PublishResult.transportFailure(e);
+        }
+    }
+
+    private void finish(Post post, Query owner, String key, int attempts, PublishResult result) {
+        LocalDateTime now = LocalDateTime.now();
+        boolean retry = result.retryable() && attempts < PlatformPublishService.MAX_ATTEMPTS;
+        LocalDateTime next = retry ? now.plusSeconds(attempts == 1 ? 10 : 60) : null;
+        PlatformPublishStatus status = result.success() ? PlatformPublishStatus.PUBLISHED
+                : retry ? PlatformPublishStatus.RETRYING : PlatformPublishStatus.FAILED;
+        PlatformStatus state = new PlatformStatus(status, result.url(), result.platformId(),
+                result.success() ? now : null, result.error(), result.threadIds(), attempts, next);
+        Update update = new Update().set("platforms." + key, state).set("updatedAt", now);
+        Delivery batch = post.delivery();
+        List<String> remaining = retry ? batch.remaining() : batch.remaining().subList(1, batch.remaining().size());
+        if ("github".equals(key) && result.success() && result.url() != null && !result.url().isBlank()
+                && (batch.canonicalUrl() == null || batch.canonicalUrl().isBlank())) {
+            if (!remaining.isEmpty()) update.set("delivery.canonicalUrl", result.url());
+            if (post.canonicalUrl() == null || post.canonicalUrl().isBlank()) {
+                update.set("canonicalUrl", result.url());
             }
         }
-        for (String platformKey : targets) {
-            if (BLOG_KEY.equals(platformKey) || !shouldDispatch(post, platformKey)) continue;
-            PlatformCredentials creds = resolveCredentials(post.userId(), platformKey, overrides);
-            publishService.markPending(post.id(), platformKey);
-            publishService.publish(post.id(), platformKey, parsed(post, bodyFor(post, platformKey), canonical), creds);
+        if (remaining.isEmpty()) {
+            var states = new LinkedHashMap<>(post.platforms());
+            states.put(key, state);
+            update.unset("delivery").set("status", outcome(states));
+        } else {
+            update.set("delivery.remaining", remaining).unset("delivery.lease")
+                    .set("delivery.due", retry ? next : now).set("status", "QUEUED");
         }
-    }
-
-    static final String BLOG_KEY = "github";
-
-    /** Idempotent: skip platforms that are already done or in flight. */
-    private static boolean shouldDispatch(Post post, String platformKey) {
-        PlatformStatus existing = post.platforms() == null ? null : post.platforms().get(platformKey);
-        return existing == null || (existing.status() != PlatformPublishStatus.PUBLISHED
-                && existing.status() != PlatformPublishStatus.PENDING);
-    }
-
-    private static String bodyFor(Post post, String platformKey) {
-        return post.platformOverrides() != null && post.platformOverrides().containsKey(platformKey)
-                ? post.platformOverrides().get(platformKey) : post.bodyMarkdown();
+        mongoTemplate.updateFirst(owner, update, Post.class);
     }
 
     /** Marks a platform without an API as posted by the writer, optionally with the post's address there. */
     public PostResponse markManualPosted(String userId, String postId, String platformKey, String url) {
-        owned(userId, postId);
+        Post before = owned(userId, postId);
         if (!MANUAL_KEYS.contains(platformKey)) {
             throw new IllegalArgumentException("Only Medium, HackerNoon and DZone are marked as posted by hand");
         }
@@ -315,9 +426,15 @@ public class PostService {
         if (clean != null && !clean.matches("(?i)^https?://\\S+$")) {
             throw new IllegalArgumentException("Paste the full address of the post, starting with https://");
         }
-        publishService.markPostedByHand(postId, platformKey, clean);
-        mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(postId).and("status").in("DRAFT", "READY", "FAILED")),
-                new Update().set("status", "PUBLISHED"), Post.class);
+        var states = new LinkedHashMap<String, PlatformStatus>();
+        if (before.platforms() != null) states.putAll(before.platforms());
+        LocalDateTime now = LocalDateTime.now();
+        states.put(platformKey, new PlatformStatus(PlatformPublishStatus.PUBLISHED, clean, null, now, null, null));
+        Update update = new Update().set("platforms", states).set("updatedAt", now);
+        if (!"SCHEDULED".equals(before.status())) update.set("status", outcome(states));
+        if (mongoTemplate.updateFirst(unchanged(before), update, Post.class).getMatchedCount() == 0) {
+            throw new IllegalArgumentException("Wait for delivery to finish, then refresh and try again.");
+        }
         return PostResponse.from(owned(userId, postId));
     }
 

@@ -18,7 +18,7 @@ export function CalendarView({ posts, onOpen }: Props) {
       const d = parseServerDate(post.scheduledAt);
       return d ? [{ post, date: d, kind: 'scheduled' }] : [];
     }
-    if (post.status === 'PUBLISHED') {
+    if (['PUBLISHED', 'PARTIALLY_PUBLISHED'].includes(post.status)) {
       const times = Object.values(post.platforms || {}).map(s => parseServerDate(s?.publishedAt)).filter((d): d is Date => !!d);
       const d = times.length ? new Date(Math.max(...times.map(t => t.getTime()))) : parseServerDate(post.updatedAt);
       return d ? [{ post, date: d, kind: 'published' }] : [];
