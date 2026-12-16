@@ -13,6 +13,7 @@ import com.echo.dto.VersionSummary;
 import com.echo.dto.VersionUpdateRequest;
 import com.echo.model.PostVersion;
 import com.echo.service.AiService;
+import com.echo.service.GitHubDraftService;
 import com.echo.service.PostService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -32,7 +33,10 @@ public class PostController {
     private final PostService postService;
     private final AiService aiService;
 
-    public PostController(PostService postService, AiService aiService) {
+    private final GitHubDraftService githubDrafts;
+
+    public PostController(PostService postService, AiService aiService, GitHubDraftService githubDrafts) {
+        this.githubDrafts = githubDrafts;
         this.postService = postService;
         this.aiService = aiService;
     }
@@ -139,6 +143,11 @@ public class PostController {
     }
 
     // ── AI ───────────────────────────────────────────────────────────────────
+
+    @PostMapping("/github-draft")
+    public PostCreateRequest githubDraft(@RequestBody Map<String, String> request, Authentication auth) {
+        return githubDrafts.generate(userId(auth), request.get("repository"));
+    }
 
     @PostMapping("/{id}/ai-assist")
     public AiAssistResponse aiAssist(@PathVariable String id, @RequestBody AiAssistRequest request, Authentication auth) {

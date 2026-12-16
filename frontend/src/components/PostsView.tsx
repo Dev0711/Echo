@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { Search, Trash2, RotateCw, CalendarX } from 'lucide-react';
 import { gradientFor, isDraft, needsAttention, platformStates, statusPill, whenLabel } from '@/lib/postDisplay';
 import { PlatformMark } from './PlatformMark';
+import { GitHubDraft } from './GitHubDraft';
 import type { PostSummary } from '@/types';
 
 type Tab = 'all' | 'drafts' | 'scheduled' | 'published' | 'attention';
@@ -55,7 +56,11 @@ export function PostsView({ posts, isLoading, onOpen, onCreate, onDelete, onRetr
 
   return (
     <div className="page">
-      <div className="page-head"><div><h1>Posts</h1><p>Write once, publish to your developer communities.</p></div></div>
+      <div className="page-head">
+        <div><h1>Posts</h1><p>Write once, publish to your developer communities.</p></div>
+        <span className="spacer" />
+        <GitHubDraft onOpen={onOpen} />
+      </div>
 
       {isLoading && posts.length === 0 ? (
         <div className="list" aria-busy="true" aria-label="Loading posts">

@@ -41,6 +41,7 @@ class ApiSecurityTest {
     @Autowired JwtService jwt;
     @MockitoBean PostService postService;
     @MockitoBean AiService aiService;
+    @MockitoBean com.echo.service.GitHubDraftService githubDrafts;
     @MockitoBean OAuthSuccessHandler oAuthSuccessHandler;
 
     @Test

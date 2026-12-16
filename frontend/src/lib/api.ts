@@ -50,6 +50,8 @@ api.interceptors.response.use(
 );
 
 export const postsApi = {
+  githubDraft: (repository: string) =>
+    api.post<PostCreateRequest>('/posts/github-draft', { repository }, { timeout: 110_000 }),
   getAll: () => api.get<Post[]>('/posts'),
   delivery: (id: string, signal: AbortSignal) =>
     api.get<Pick<Post, 'status' | 'platforms' | 'scheduledAt' | 'scheduledPlatforms' | 'canonicalUrl'>>(`/posts/${id}/delivery`, { signal }),
