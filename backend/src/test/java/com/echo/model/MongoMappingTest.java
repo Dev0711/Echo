@@ -93,11 +93,14 @@ class MongoMappingTest {
     }
 
     @Test
-    void postIsIndexedByUser() {
+    void postIndexesMatchListSortAndSchedulerRange() {
         var resolver = new MongoPersistentEntityIndexResolver(context);
-        boolean userIdx = false;
-        for (IndexDefinition i : resolver.resolveIndexFor(Post.class)) userIdx |= i.getIndexKeys().containsKey("userId");
-        assertTrue(userIdx);
+        var keys = new java.util.HashMap<String, List<Map.Entry<String, Object>>>();
+        resolver.resolveIndexFor(Post.class).forEach(index -> keys.put(
+                index.getIndexOptions().getString("name"), List.copyOf(index.getIndexKeys().entrySet())));
+
+        assertEquals(List.of(Map.entry("userId", 1), Map.entry("updatedAt", -1)), keys.get("user_updatedAt_idx"));
+        assertEquals(List.of(Map.entry("status", 1), Map.entry("scheduledAt", 1)), keys.get("status_scheduledAt_idx"));
     }
 
     @Test

@@ -2,7 +2,7 @@ package com.echo.model;
 
 import lombok.Builder;
 import org.springframework.data.annotation.Id;
-import org.springframework.data.mongodb.core.index.Indexed;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.LocalDateTime;
@@ -19,9 +19,11 @@ import java.util.Set;
  */
 @Builder(toBuilder = true)
 @Document(collection = "posts")
+@CompoundIndex(name = "user_updatedAt_idx", def = "{'userId': 1, 'updatedAt': -1}")
+@CompoundIndex(name = "status_scheduledAt_idx", def = "{'status': 1, 'scheduledAt': 1}")
 public record Post(
         @Id String id,
-        @Indexed String userId,
+        String userId,
         String title,
         String bodyMarkdown,
         String structuredContent,
